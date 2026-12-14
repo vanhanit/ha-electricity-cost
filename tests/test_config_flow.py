@@ -44,13 +44,14 @@ async def test_user_flow_seeds_finnish_defaults(hass: HomeAssistant) -> None:
         result["flow_id"],
         {
             "site_name": "Garaget",
-            "area": "FI",
+            "area": "fi",
             "grid_import": "sensor.main_power_sensor_energy",
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     entry = result["result"]
     assert entry.title == "Garaget"
+    assert entry.data["area"] == "FI"
     kinds = sorted(sub.subentry_type for sub in entry.subentries.values())
     assert kinds.count("vat_rate") == 4
     assert kinds.count("electricity_tax") == 2
@@ -63,7 +64,7 @@ async def test_user_flow_seeds_finnish_defaults(hass: HomeAssistant) -> None:
         result["flow_id"],
         {
             "site_name": "Again",
-            "area": "SE3",
+            "area": "se3",
             "grid_import": "sensor.main_power_sensor_energy",
         },
     )
@@ -77,7 +78,7 @@ async def test_non_finnish_site_has_no_defaults(hass: HomeAssistant) -> None:
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {"site_name": "Stuga", "area": "SE3", "grid_import": "sensor.stuga"},
+        {"site_name": "Stuga", "area": "se3", "grid_import": "sensor.stuga"},
     )
     assert not result["result"].subentries
 

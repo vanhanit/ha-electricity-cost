@@ -280,12 +280,12 @@
   "selector": {
     "area": {
       "options": {
-        "FI": "Finland",
-        "SE1": "Sverige SE1",
-        "SE2": "Sverige SE2",
-        "SE3": "Sverige SE3",
-        "SE4": "Sverige SE4",
-        "EE": "Estland"
+        "fi": "Finland",
+        "se1": "Sverige SE1",
+        "se2": "Sverige SE2",
+        "se3": "Sverige SE3",
+        "se4": "Sverige SE4",
+        "ee": "Estland"
       }
     },
     "pricing": {

@@ -176,6 +176,7 @@ class ElectricityCostConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_GRID_IMPORT])
             self._abort_if_unique_id_configured()
             data = _clean(user_input)
+            data[CONF_AREA] = str(data.get(CONF_AREA, DEFAULT_AREA)).upper()
             subentries = (
                 default_subentries()
                 if data.get(CONF_AREA, DEFAULT_AREA) == "FI"
@@ -187,7 +188,9 @@ class ElectricityCostConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_SITE_NAME): TextSelector(),
-                vol.Required(CONF_AREA, default=DEFAULT_AREA): _select(AREAS, "area"),
+                vol.Required(CONF_AREA, default=DEFAULT_AREA.lower()): _select(
+                    [area.lower() for area in AREAS], "area"
+                ),
                 vol.Required(CONF_GRID_IMPORT): ENERGY_SENSOR,
                 vol.Optional(CONF_GRID_EXPORT): ENERGY_SENSOR,
                 vol.Optional(CONF_HISTORY_START): DateSelector(),
