@@ -1,0 +1,501 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lägg till plats",
+        "description": "En plats har en egen elmätare, till exempel ett hus eller ett garage.",
+        "data": {
+          "site_name": "Platsens namn",
+          "area": "Elområde",
+          "grid_import": "Köpt el från nätet (kWh-mätare)",
+          "grid_export": "Såld el till nätet (kWh-mätare)",
+          "history_start": "Räkna historik från"
+        },
+        "data_description": {
+          "history_start": "Lämna tomt för att börja från det äldsta kända spotpriset. Priser äldre än cirka två månader kräver en ENTSO-E-nyckel (inställningar)."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Mätaren används redan av en plats."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Platsens inställningar",
+        "data": {
+          "grid_export": "Såld el till nätet",
+          "solar": "Solproduktion",
+          "battery_charge": "Laddad energi i batteriet",
+          "battery_discharge": "Urladdad energi från batteriet",
+          "battery_energy": "Lagrad energi i batteriet (valfritt)",
+          "devices": "Apparater med egen energimätare",
+          "solar_valuation": "Värde på egen solel",
+          "history_start": "Räkna historik från",
+          "entsoe_token": "ENTSO-E-nyckel"
+        },
+        "data_description": {
+          "devices": "Varje apparat får kostnad per dag och månad, visad på apparatens egen enhet.",
+          "solar_valuation": "Gratis gör att solel inte kostar något. Förlorat försäljningspris värderar den till vad en försäljning hade gett.",
+          "entsoe_token": "Gratis från transparency.entsoe.eu. Används av åtgärden 'Hämta gamla spotpriser' för äldre historik."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "supply_contract": {
+      "entry_type": "Elavtal",
+      "initiate_flow": {
+        "user": "Lägg till elavtal"
+      },
+      "step": {
+        "user": {
+          "title": "Elavtal",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Elbolag",
+            "pricing": "Prissättning",
+            "margin": "Påslag (c/kWh)",
+            "fixed_price": "Fast pris (c/kWh)",
+            "monthly_fee": "Månadsavgift (€)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        },
+        "reconfigure": {
+          "title": "Elavtal",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Elbolag",
+            "pricing": "Prissättning",
+            "margin": "Påslag (c/kWh)",
+            "fixed_price": "Fast pris (c/kWh)",
+            "monthly_fee": "Månadsavgift (€)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    },
+    "grid_tariff": {
+      "entry_type": "Elöverföring",
+      "initiate_flow": {
+        "user": "Lägg till elöverföring"
+      },
+      "step": {
+        "user": {
+          "title": "Elöverföring",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Nätbolag",
+            "product": "Produkt",
+            "transfer": "Överföring (c/kWh)",
+            "monthly_fee": "Grundavgift (€/mån)",
+            "production_transfer": "Överföring av produktion (c/kWh)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        },
+        "reconfigure": {
+          "title": "Elöverföring",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Nätbolag",
+            "product": "Produkt",
+            "transfer": "Överföring (c/kWh)",
+            "monthly_fee": "Grundavgift (€/mån)",
+            "production_transfer": "Överföring av produktion (c/kWh)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    },
+    "sale_contract": {
+      "entry_type": "Försäljningsavtal",
+      "initiate_flow": {
+        "user": "Lägg till försäljningsavtal"
+      },
+      "step": {
+        "user": {
+          "title": "Försäljningsavtal",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Köpare",
+            "pricing": "Prissättning",
+            "margin": "Köparens avdrag (c/kWh)",
+            "fixed_price": "Fast pris (c/kWh)",
+            "monthly_fee": "Månadsavgift (€)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        },
+        "reconfigure": {
+          "title": "Försäljningsavtal",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "company": "Köpare",
+            "pricing": "Prissättning",
+            "margin": "Köparens avdrag (c/kWh)",
+            "fixed_price": "Fast pris (c/kWh)",
+            "monthly_fee": "Månadsavgift (€)",
+            "prices_include_vat": "Priserna inkluderar moms",
+            "note": "Anteckning"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    },
+    "electricity_tax": {
+      "entry_type": "Elskatt",
+      "initiate_flow": {
+        "user": "Lägg till elskatt"
+      },
+      "step": {
+        "user": {
+          "title": "Elskatt",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "tax": "Skatt (c/kWh)",
+            "name": "Namn",
+            "prices_include_vat": "Priserna inkluderar moms"
+          }
+        },
+        "reconfigure": {
+          "title": "Elskatt",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "tax": "Skatt (c/kWh)",
+            "name": "Namn",
+            "prices_include_vat": "Priserna inkluderar moms"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    },
+    "vat_rate": {
+      "entry_type": "Moms",
+      "initiate_flow": {
+        "user": "Lägg till moms"
+      },
+      "step": {
+        "user": {
+          "title": "Moms",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "vat_percent": "Moms (%)"
+          }
+        },
+        "reconfigure": {
+          "title": "Moms",
+          "data": {
+            "valid_from": "Gäller från",
+            "valid_until": "Gäller till (valfritt)",
+            "vat_percent": "Moms (%)"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    },
+    "investment": {
+      "entry_type": "Investering",
+      "initiate_flow": {
+        "user": "Lägg till investering"
+      },
+      "step": {
+        "user": {
+          "title": "Investering",
+          "data": {
+            "valid_from": "Köpt",
+            "valid_until": "Gäller till (valfritt)",
+            "name": "Namn",
+            "amount": "Belopp (€)",
+            "category": "Kategori",
+            "note": "Anteckning"
+          }
+        },
+        "reconfigure": {
+          "title": "Investering",
+          "data": {
+            "valid_from": "Köpt",
+            "valid_until": "Gäller till (valfritt)",
+            "name": "Namn",
+            "amount": "Belopp (€)",
+            "category": "Kategori",
+            "note": "Anteckning"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "Slutdatum måste vara efter startdatum.",
+        "duplicate_start": "En annan post av samma slag börjar redan detta datum."
+      },
+      "abort": {
+        "reconfigure_successful": "Sparat. Historiken räknas om från det tidigaste ändrade datumet."
+      }
+    }
+  },
+  "selector": {
+    "area": {
+      "options": {
+        "FI": "Finland",
+        "SE1": "Sverige SE1",
+        "SE2": "Sverige SE2",
+        "SE3": "Sverige SE3",
+        "SE4": "Sverige SE4",
+        "EE": "Estland"
+      }
+    },
+    "pricing": {
+      "options": {
+        "spot": "Spotpris + påslag",
+        "fixed": "Fast pris"
+      }
+    },
+    "solar_valuation": {
+      "options": {
+        "free": "Gratis",
+        "opportunity": "Förlorat försäljningspris"
+      }
+    },
+    "category": {
+      "options": {
+        "solar": "Solpaneler",
+        "battery": "Batteri",
+        "inverter": "Växelriktare",
+        "installation": "Installation",
+        "other": "Annat"
+      }
+    },
+    "period": {
+      "options": {
+        "quarter": "15 minuter",
+        "hour": "Timme",
+        "day": "Dag",
+        "week": "Vecka",
+        "month": "Månad",
+        "year": "År"
+      }
+    }
+  },
+  "device": {
+    "site": {
+      "name": "El {site}"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "spot_price": {
+        "name": "Spotpris"
+      },
+      "spot_price_incl_vat": {
+        "name": "Spotpris inkl. moms"
+      },
+      "buy_price": {
+        "name": "Elpris nu"
+      },
+      "sell_price": {
+        "name": "Försäljningspris nu"
+      },
+      "cost_today": {
+        "name": "Kostnad idag"
+      },
+      "cost_month": {
+        "name": "Kostnad denna månad"
+      },
+      "cost_year": {
+        "name": "Kostnad i år"
+      },
+      "average_price_today": {
+        "name": "Medelpris idag"
+      },
+      "average_price_month": {
+        "name": "Medelpris denna månad"
+      },
+      "average_price_year": {
+        "name": "Medelpris i år"
+      },
+      "energy_today": {
+        "name": "Köpt idag"
+      },
+      "energy_month": {
+        "name": "Köpt denna månad"
+      },
+      "export_revenue_month": {
+        "name": "Försäljning denna månad"
+      },
+      "solar_today": {
+        "name": "Sol idag"
+      },
+      "solar_month": {
+        "name": "Sol denna månad"
+      },
+      "battery_price": {
+        "name": "Batteriets elpris"
+      },
+      "battery_energy": {
+        "name": "Energi i batteriet"
+      },
+      "savings_total": {
+        "name": "Besparing totalt"
+      },
+      "payback": {
+        "name": "Återbetalt"
+      },
+      "last_interval": {
+        "name": "Senast prissatta kvart"
+      },
+      "device_cost_today": {
+        "name": "Elkostnad idag"
+      },
+      "device_cost_month": {
+        "name": "Elkostnad denna månad"
+      },
+      "device_cost_today_named": {
+        "name": "{device} elkostnad idag"
+      },
+      "device_cost_month_named": {
+        "name": "{device} elkostnad denna månad"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_entry": {
+      "message": "Ingen sådan plats i Electricity Cost Tracker."
+    },
+    "entry_not_loaded": {
+      "message": "Platsen är inte laddad."
+    },
+    "end_before_start": {
+      "message": "Slutdatum måste vara efter startdatum."
+    },
+    "range_too_long": {
+      "message": "Data per kvart och timme kan hämtas för högst 62 dagar åt gången."
+    },
+    "no_entsoe_token": {
+      "message": "Lägg först till en ENTSO-E-nyckel i platsens inställningar."
+    },
+    "entsoe_auth": {
+      "message": "ENTSO-E godkände inte nyckeln."
+    },
+    "provider_error": {
+      "message": "Hämtningen av priser misslyckades: {error}"
+    }
+  },
+  "services": {
+    "recalculate": {
+      "name": "Räkna om",
+      "description": "Prissätt historiken på nytt från ett datum, till exempel efter att ett pris rättats.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plats",
+          "description": "Platsen."
+        },
+        "start": {
+          "name": "Från",
+          "description": "Första dagen som räknas om."
+        }
+      }
+    },
+    "get_summary": {
+      "name": "Hämta sammanställning",
+      "description": "Kostnad och energi per kvart, timme, dag, vecka, månad eller år.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plats",
+          "description": "Platsen."
+        },
+        "start": {
+          "name": "Från",
+          "description": "Första dagen."
+        },
+        "end": {
+          "name": "Till",
+          "description": "Dagen efter den sista dagen. Standard: i morgon."
+        },
+        "period": {
+          "name": "Period",
+          "description": "Längd på varje rad."
+        }
+      }
+    },
+    "get_prices": {
+      "name": "Hämta priser",
+      "description": "Spotpris, köppris och försäljningspris per kvart.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plats",
+          "description": "Platsen vars avtal används."
+        },
+        "start": {
+          "name": "Från",
+          "description": "Första dagen."
+        },
+        "end": {
+          "name": "Till",
+          "description": "Dagen efter den sista dagen. Standard: i morgon."
+        }
+      }
+    },
+    "backfill_prices": {
+      "name": "Hämta gamla spotpriser",
+      "description": "Hämta gamla spotpriser från ENTSO-E och prissätt historiken.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plats",
+          "description": "Platsen."
+        },
+        "start": {
+          "name": "Från",
+          "description": "Första dagen."
+        },
+        "end": {
+          "name": "Till",
+          "description": "Dagen efter den sista dagen. Standard: i morgon."
+        }
+      }
+    }
+  }
+}

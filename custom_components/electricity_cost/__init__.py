@@ -1,0 +1,210 @@
+"""Electricity Cost Tracker: the real cost of electricity, per 15 minutes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+import logging
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
+
+from .config_model import RawItem, build_site_model
+from .const import (
+    CONF_AREA,
+    CONF_BATTERY_CHARGE,
+    CONF_BATTERY_DISCHARGE,
+    CONF_BATTERY_ENERGY,
+    CONF_DEVICES,
+    CONF_GRID_EXPORT,
+    CONF_GRID_IMPORT,
+    CONF_HISTORY_START,
+    CONF_SITE_NAME,
+    CONF_SOLAR,
+    CONF_SOLAR_VALUATION,
+    CONF_VALID_FROM,
+    DEFAULT_AREA,
+    DOMAIN,
+)
+from .coordinator import SiteCoordinator
+from .domain.ledger import SolarValuation
+from .ledger_db import LedgerDatabase
+from .services import async_setup_services
+from .site_ledger import SiteLedger, SiteMeters
+from .spot_prices import SpotPriceManager, SpotPriceStore
+
+_LOGGER = logging.getLogger(__name__)
+PLATFORMS = [Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type ElectricityCostConfigEntry = ConfigEntry[SiteCoordinator]
+
+
+@dataclass
+class DomainData:
+    """Shared by all sites."""
+
+    store: SpotPriceStore
+    managers: dict[str, SpotPriceManager] = field(default_factory=dict)
+    snapshots: dict[str, dict[str, tuple[str, dict[str, Any]]]] = field(
+        default_factory=dict
+    )
+    pending_recalc: dict[str, date] = field(default_factory=dict)
+
+
+async def async_get_domain_data(hass: HomeAssistant) -> DomainData:
+    """Shared data, loading the price store the first time."""
+    if DOMAIN not in hass.data:
+        store = SpotPriceStore(hass)
+        await store.async_load()
+        hass.data[DOMAIN] = DomainData(store)
+    data: DomainData = hass.data[DOMAIN]
+    return data
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions."""
+    async_setup_services(hass)
+    return True
+
+
+def _snapshot(entry: ConfigEntry) -> dict[str, tuple[str, dict[str, Any]]]:
+    return {
+        subentry_id: (sub.subentry_type, dict(sub.data))
+        for subentry_id, sub in entry.subentries.items()
+    }
+
+
+def changed_from(
+    old: dict[str, tuple[str, dict[str, Any]]],
+    new: dict[str, tuple[str, dict[str, Any]]],
+) -> date | None:
+    """Earliest start date among added, removed or changed price periods."""
+    days = [
+        date.fromisoformat(str(item[1][CONF_VALID_FROM]))
+        for key in old.keys() | new.keys()
+        if old.get(key) != new.get(key)
+        for item in (old.get(key), new.get(key))
+        if item is not None and item[1].get(CONF_VALID_FROM)
+    ]
+    return min(days) if days else None
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ElectricityCostConfigEntry
+) -> bool:
+    """Set up a site."""
+    shared = await async_get_domain_data(hass)
+    conf = {**entry.data, **entry.options}
+    area = conf.get(CONF_AREA, DEFAULT_AREA)
+    tz = dt_util.get_default_time_zone()
+
+    manager = shared.managers.get(area)
+    if manager is None:
+        manager = shared.managers[area] = SpotPriceManager(hass, shared.store, area)
+
+    model = build_site_model(
+        (RawItem(sub.subentry_type, sub.data) for sub in entry.subentries.values()),
+        tz,
+    )
+    history_start = conf.get(CONF_HISTORY_START)
+    db = LedgerDatabase(Path(hass.config.path(DOMAIN, f"{entry.entry_id}.db")))
+    await hass.async_add_executor_job(db.open)
+    devices = list(conf.get(CONF_DEVICES) or [])
+    ledger = SiteLedger(
+        hass,
+        site=conf[CONF_SITE_NAME],
+        area=area,
+        meters=SiteMeters(
+            grid_import=conf[CONF_GRID_IMPORT],
+            grid_export=conf.get(CONF_GRID_EXPORT),
+            solar=conf.get(CONF_SOLAR),
+            battery_charge=conf.get(CONF_BATTERY_CHARGE),
+            battery_discharge=conf.get(CONF_BATTERY_DISCHARGE),
+            battery_energy=conf.get(CONF_BATTERY_ENERGY),
+            devices=tuple(devices),
+        ),
+        model=model,
+        db=db,
+        prices=shared.store,
+        history_start=dt_util.start_of_local_day(date.fromisoformat(history_start))
+        if history_start
+        else None,
+        solar_valuation=SolarValuation(
+            conf.get(CONF_SOLAR_VALUATION, SolarValuation.FREE)
+        ),
+        device_names={
+            d: (state.name if (state := hass.states.get(d)) else d) for d in devices
+        },
+    )
+
+    pending = shared.pending_recalc.pop(entry.entry_id, None)
+    if pending is not None:
+        _LOGGER.info(
+            "%s: price periods changed, recalculating from %s", ledger.site, pending
+        )
+        await hass.async_add_executor_job(
+            db.delete_from, dt_util.start_of_local_day(pending)
+        )
+    shared.snapshots[entry.entry_id] = _snapshot(entry)
+
+    coordinator = SiteCoordinator(hass, entry, ledger, manager)
+    entry.runtime_data = coordinator
+
+    if not manager.has_listeners:
+        await manager.async_refresh()
+
+    @callback
+    def _prices_changed() -> None:
+        hass.async_create_task(coordinator.async_request_refresh())
+
+    entry.async_on_unload(manager.async_add_listener(_prices_changed))
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+
+    await coordinator.async_config_entry_first_refresh()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload; recalculate history if price periods changed."""
+    shared: DomainData = hass.data[DOMAIN]
+    since = changed_from(shared.snapshots.get(entry.entry_id, {}), _snapshot(entry))
+    if since is not None:
+        previous = shared.pending_recalc.get(entry.entry_id)
+        shared.pending_recalc[entry.entry_id] = (
+            min(since, previous) if previous else since
+        )
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(
+    hass: HomeAssistant, entry: ElectricityCostConfigEntry
+) -> bool:
+    """Unload a site; stop fetching prices when no site needs the area."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        shared: DomainData = hass.data[DOMAIN]
+        manager = entry.runtime_data.prices
+        # The site's own listener is removed right after this returns.
+        if manager.listener_count <= 1:
+            manager.async_stop()
+            shared.managers.pop(manager.area, None)
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the site's ledger file."""
+    path = Path(hass.config.path(DOMAIN, f"{entry.entry_id}.db"))
+
+    def _remove() -> None:
+        for suffix in ("", "-wal", "-shm"):
+            path.with_name(path.name + suffix).unlink(missing_ok=True)
+
+    await hass.async_add_executor_job(_remove)

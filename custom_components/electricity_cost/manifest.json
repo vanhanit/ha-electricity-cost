@@ -1,0 +1,13 @@
+{
+  "domain": "electricity_cost",
+  "name": "Electricity Cost Tracker",
+  "codeowners": ["@vanhanit"],
+  "config_flow": true,
+  "dependencies": ["diagnostics", "recorder"],
+  "documentation": "https://github.com/vanhanit/ha-electricity-cost",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/vanhanit/ha-electricity-cost/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

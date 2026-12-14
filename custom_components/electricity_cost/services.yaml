@@ -1,0 +1,62 @@
+recalculate:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: electricity_cost
+    start:
+      required: true
+      selector:
+        date:
+
+get_summary:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: electricity_cost
+    start:
+      required: true
+      selector:
+        date:
+    end:
+      selector:
+        date:
+    period:
+      default: day
+      selector:
+        select:
+          translation_key: period
+          options: [quarter, hour, day, week, month, year]
+
+get_prices:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: electricity_cost
+    start:
+      required: true
+      selector:
+        date:
+    end:
+      selector:
+        date:
+
+backfill_prices:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: electricity_cost
+    start:
+      required: true
+      selector:
+        date:
+    end:
+      selector:
+        date:

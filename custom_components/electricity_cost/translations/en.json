@@ -1,0 +1,501 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a site",
+        "description": "A site is a place with its own electricity meter, for example a house or a garage.",
+        "data": {
+          "site_name": "Site name",
+          "area": "Spot price area",
+          "grid_import": "Energy bought from the grid (kWh meter)",
+          "grid_export": "Energy sold to the grid (kWh meter)",
+          "history_start": "Calculate history from"
+        },
+        "data_description": {
+          "history_start": "Leave empty to start from the oldest spot price known. Prices older than about two months need an ENTSO-E token (options)."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This meter is already used by a site."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Site settings",
+        "data": {
+          "grid_export": "Energy sold to the grid",
+          "solar": "Solar production",
+          "battery_charge": "Battery charged energy",
+          "battery_discharge": "Battery discharged energy",
+          "battery_energy": "Energy stored in the battery (optional)",
+          "devices": "Devices with their own energy meter",
+          "solar_valuation": "Value of own solar energy",
+          "history_start": "Calculate history from",
+          "entsoe_token": "ENTSO-E security token"
+        },
+        "data_description": {
+          "devices": "Each gets a daily and monthly cost, shown on its own device.",
+          "solar_valuation": "Free makes solar energy cost nothing. Opportunity values it at what selling it would have earned.",
+          "entsoe_token": "Free from transparency.entsoe.eu. Used by the 'Backfill spot prices' action for old history."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "supply_contract": {
+      "entry_type": "Electricity contract",
+      "initiate_flow": {
+        "user": "Add electricity contract"
+      },
+      "step": {
+        "user": {
+          "title": "Electricity contract",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Supplier",
+            "pricing": "Pricing",
+            "margin": "Margin (c/kWh)",
+            "fixed_price": "Fixed price (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        },
+        "reconfigure": {
+          "title": "Electricity contract",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Supplier",
+            "pricing": "Pricing",
+            "margin": "Margin (c/kWh)",
+            "fixed_price": "Fixed price (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    },
+    "grid_tariff": {
+      "entry_type": "Grid tariff",
+      "initiate_flow": {
+        "user": "Add grid tariff"
+      },
+      "step": {
+        "user": {
+          "title": "Grid tariff",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Grid operator",
+            "product": "Product",
+            "transfer": "Transfer (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "production_transfer": "Production transfer (c/kWh)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        },
+        "reconfigure": {
+          "title": "Grid tariff",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Grid operator",
+            "product": "Product",
+            "transfer": "Transfer (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "production_transfer": "Production transfer (c/kWh)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    },
+    "sale_contract": {
+      "entry_type": "Sale contract",
+      "initiate_flow": {
+        "user": "Add sale contract"
+      },
+      "step": {
+        "user": {
+          "title": "Sale contract",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Buyer",
+            "pricing": "Pricing",
+            "margin": "Buyer's margin (c/kWh)",
+            "fixed_price": "Fixed price (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        },
+        "reconfigure": {
+          "title": "Sale contract",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "company": "Buyer",
+            "pricing": "Pricing",
+            "margin": "Buyer's margin (c/kWh)",
+            "fixed_price": "Fixed price (c/kWh)",
+            "monthly_fee": "Monthly fee (€)",
+            "prices_include_vat": "Prices include VAT",
+            "note": "Note"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    },
+    "electricity_tax": {
+      "entry_type": "Electricity tax",
+      "initiate_flow": {
+        "user": "Add electricity tax"
+      },
+      "step": {
+        "user": {
+          "title": "Electricity tax",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "tax": "Tax (c/kWh)",
+            "name": "Name",
+            "prices_include_vat": "Prices include VAT"
+          }
+        },
+        "reconfigure": {
+          "title": "Electricity tax",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "tax": "Tax (c/kWh)",
+            "name": "Name",
+            "prices_include_vat": "Prices include VAT"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    },
+    "vat_rate": {
+      "entry_type": "VAT rate",
+      "initiate_flow": {
+        "user": "Add VAT rate"
+      },
+      "step": {
+        "user": {
+          "title": "VAT rate",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "vat_percent": "VAT (%)"
+          }
+        },
+        "reconfigure": {
+          "title": "VAT rate",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "vat_percent": "VAT (%)"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    },
+    "investment": {
+      "entry_type": "Investment",
+      "initiate_flow": {
+        "user": "Add investment"
+      },
+      "step": {
+        "user": {
+          "title": "Investment",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "name": "Name",
+            "amount": "Amount (€)",
+            "category": "Category",
+            "note": "Note"
+          }
+        },
+        "reconfigure": {
+          "title": "Investment",
+          "data": {
+            "valid_from": "Valid from",
+            "valid_until": "Valid until (optional)",
+            "name": "Name",
+            "amount": "Amount (€)",
+            "category": "Category",
+            "note": "Note"
+          }
+        }
+      },
+      "error": {
+        "until_before_from": "The end date must be after the start date.",
+        "duplicate_start": "Another item of this kind already starts on this date."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved. The history is recalculated from the earliest changed date."
+      }
+    }
+  },
+  "selector": {
+    "area": {
+      "options": {
+        "FI": "Finland",
+        "SE1": "Sweden SE1",
+        "SE2": "Sweden SE2",
+        "SE3": "Sweden SE3",
+        "SE4": "Sweden SE4",
+        "EE": "Estonia"
+      }
+    },
+    "pricing": {
+      "options": {
+        "spot": "Spot price + margin",
+        "fixed": "Fixed price"
+      }
+    },
+    "solar_valuation": {
+      "options": {
+        "free": "Free",
+        "opportunity": "Lost sale price"
+      }
+    },
+    "category": {
+      "options": {
+        "solar": "Solar panels",
+        "battery": "Battery",
+        "inverter": "Inverter",
+        "installation": "Installation",
+        "other": "Other"
+      }
+    },
+    "period": {
+      "options": {
+        "quarter": "15 minutes",
+        "hour": "Hour",
+        "day": "Day",
+        "week": "Week",
+        "month": "Month",
+        "year": "Year"
+      }
+    }
+  },
+  "device": {
+    "site": {
+      "name": "Electricity {site}"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "spot_price": {
+        "name": "Spot price"
+      },
+      "spot_price_incl_vat": {
+        "name": "Spot price incl. VAT"
+      },
+      "buy_price": {
+        "name": "Price now"
+      },
+      "sell_price": {
+        "name": "Sell price now"
+      },
+      "cost_today": {
+        "name": "Cost today"
+      },
+      "cost_month": {
+        "name": "Cost this month"
+      },
+      "cost_year": {
+        "name": "Cost this year"
+      },
+      "average_price_today": {
+        "name": "Average price today"
+      },
+      "average_price_month": {
+        "name": "Average price this month"
+      },
+      "average_price_year": {
+        "name": "Average price this year"
+      },
+      "energy_today": {
+        "name": "Bought today"
+      },
+      "energy_month": {
+        "name": "Bought this month"
+      },
+      "export_revenue_month": {
+        "name": "Sales this month"
+      },
+      "solar_today": {
+        "name": "Solar today"
+      },
+      "solar_month": {
+        "name": "Solar this month"
+      },
+      "battery_price": {
+        "name": "Battery energy price"
+      },
+      "battery_energy": {
+        "name": "Battery energy"
+      },
+      "savings_total": {
+        "name": "Savings total"
+      },
+      "payback": {
+        "name": "Paid back"
+      },
+      "last_interval": {
+        "name": "Last priced interval"
+      },
+      "device_cost_today": {
+        "name": "Electricity cost today"
+      },
+      "device_cost_month": {
+        "name": "Electricity cost this month"
+      },
+      "device_cost_today_named": {
+        "name": "{device} cost today"
+      },
+      "device_cost_month_named": {
+        "name": "{device} cost this month"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_entry": {
+      "message": "No such Electricity Cost Tracker site."
+    },
+    "entry_not_loaded": {
+      "message": "The site is not loaded."
+    },
+    "end_before_start": {
+      "message": "The end date must be after the start date."
+    },
+    "range_too_long": {
+      "message": "15-minute and hourly data can be asked for at most 62 days at a time."
+    },
+    "no_entsoe_token": {
+      "message": "Add an ENTSO-E token in the site's settings first."
+    },
+    "entsoe_auth": {
+      "message": "ENTSO-E refused the token."
+    },
+    "provider_error": {
+      "message": "Fetching prices failed: {error}"
+    }
+  },
+  "services": {
+    "recalculate": {
+      "name": "Recalculate",
+      "description": "Price the history again from a date, for example after correcting a price.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Site",
+          "description": "The site."
+        },
+        "start": {
+          "name": "From",
+          "description": "First day to recalculate."
+        }
+      }
+    },
+    "get_summary": {
+      "name": "Get summary",
+      "description": "Cost and energy per 15 minutes, hour, day, week, month or year.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Site",
+          "description": "The site."
+        },
+        "start": {
+          "name": "From",
+          "description": "First day."
+        },
+        "end": {
+          "name": "To",
+          "description": "Day after the last day. Default: tomorrow."
+        },
+        "period": {
+          "name": "Period",
+          "description": "Length of each row."
+        }
+      }
+    },
+    "get_prices": {
+      "name": "Get prices",
+      "description": "Spot, buy and sell price per 15 minutes.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Site",
+          "description": "The site whose contracts are used."
+        },
+        "start": {
+          "name": "From",
+          "description": "First day."
+        },
+        "end": {
+          "name": "To",
+          "description": "Day after the last day. Default: tomorrow."
+        }
+      }
+    },
+    "backfill_prices": {
+      "name": "Backfill spot prices",
+      "description": "Fetch old spot prices from ENTSO-E and price the history.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Site",
+          "description": "The site."
+        },
+        "start": {
+          "name": "From",
+          "description": "First day."
+        },
+        "end": {
+          "name": "To",
+          "description": "Day after the last day. Default: tomorrow."
+        }
+      }
+    }
+  }
+}

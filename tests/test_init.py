@@ -1,0 +1,249 @@
+"""Set up a site end to end with fake prices and meters."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+)
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
+
+from custom_components.electricity_cost import changed_from
+from custom_components.electricity_cost.config_flow import default_subentries
+from custom_components.electricity_cost.const import DOMAIN, SUBENTRY_GRID
+
+from .conftest import NOW, FakeMeters, FakeProvider
+
+pytestmark = pytest.mark.usefixtures("ha_with_recorder")
+
+GRID = ConfigSubentryData(
+    subentry_type=SUBENTRY_GRID,
+    title="Vasa Elnät",
+    unique_id=None,
+    data={
+        "valid_from": "2026-04-01",
+        "company": "Vasa Elnät",
+        "transfer": 4.83,
+        "monthly_fee": 11.51,
+        "prices_include_vat": True,
+    },
+)
+
+
+@pytest.fixture
+async def site(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fake_prices: FakeProvider,
+    fake_meters: FakeMeters,
+) -> MockConfigEntry:
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    freezer.move_to(NOW)
+    hass.states.async_set("sensor.washer_energy", "1", {"friendly_name": "Tvättmaskin"})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Hemma",
+        data={
+            "site_name": "Hemma",
+            "area": "FI",
+            "grid_import": fake_meters.grid,
+            "history_start": "2026-12-14",
+        },
+        options={"devices": [fake_meters.device]},
+        subentries_data=[*default_subentries(), GRID],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def state(hass: HomeAssistant, unique_suffix: str, entry: MockConfigEntry) -> Any:
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_{unique_suffix}"
+    )
+    assert entity_id, unique_suffix
+    return hass.states.get(entity_id)
+
+
+async def test_setup_prices_today(hass: HomeAssistant, site: MockConfigEntry) -> None:
+    assert site.state is ConfigEntryState.LOADED
+    # Helsinki day started 22:00 UTC. At 12:03 the interval 11:45-12:00 is
+    # not settled yet (statistics lag), so 11:30 is the last one priced.
+    last = state(hass, "last_interval", site)
+    assert last.state == "2026-12-14T11:30:00+00:00"
+    spot = state(hass, "spot_price", site)
+    assert float(spot.state) == 0.1
+    assert spot.attributes["tomorrow_valid"] is True
+    assert len(spot.attributes["raw_today"]) == 96
+    buy = state(hass, "buy_price", site)
+    expected = (0.1 + 0.02325) * 1.255 + 0.0483
+    assert float(buy.state) == pytest.approx(expected, abs=1e-5)
+    assert buy.attributes["grid_operator"] == "Vasa Elnät"
+    cost = state(hass, "cost_today", site)
+    intervals = 4 * 14 - 1  # 22:00-11:45 UTC
+    assert cost.attributes["imported_kwh"] == pytest.approx(0.25 * intervals)
+    assert float(cost.state) > 0
+    assert state(hass, "payback", site).state == "unknown"
+
+    washer = state(hass, "device_cost_today_sensor_washer_energy", site)
+    assert washer.name == "Electricity Hemma Tvättmaskin cost today"
+    # The washer used a fifth of the energy, so a fifth of the energy cost.
+    energy_cost = sum(
+        cost.attributes[k]
+        for k in ("spot_cost", "margin_cost", "transfer_cost", "tax_cost")
+    )
+    assert float(washer.state) == pytest.approx(energy_cost / 5, abs=0.01)
+
+
+async def test_summary_and_prices_actions(
+    hass: HomeAssistant, site: MockConfigEntry
+) -> None:
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": site.entry_id, "start": "2026-12-14", "period": "hour"},
+        blocking=True,
+        return_response=True,
+    )
+    assert result["site"] == "Hemma"
+    assert len(result["rows"]) == 14
+    assert result["total"]["imported_kwh"] == pytest.approx(13.75)
+
+    month = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": site.entry_id, "start": "2026-01-01", "period": "month"},
+        blocking=True,
+        return_response=True,
+    )
+    assert [row["start"] for row in month["rows"]] == ["2026-12-01"]
+
+    prices = await hass.services.async_call(
+        DOMAIN,
+        "get_prices",
+        {"config_entry_id": site.entry_id, "start": "2026-12-14", "end": "2026-12-15"},
+        blocking=True,
+        return_response=True,
+    )
+    assert len(prices["prices"]) == 96
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "get_summary",
+            {
+                "config_entry_id": site.entry_id,
+                "start": "2026-01-01",
+                "period": "quarter",
+            },
+            blocking=True,
+            return_response=True,
+        )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "get_prices",
+            {"config_entry_id": "nope", "start": "2026-12-14"},
+            blocking=True,
+            return_response=True,
+        )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "backfill_prices",
+            {"config_entry_id": site.entry_id, "start": "2026-12-01"},
+            blocking=True,
+            return_response=True,
+        )
+
+
+async def test_time_passes_and_new_contract_recalculates(
+    hass: HomeAssistant, site: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.tick(timedelta(hours=1))
+    await site.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert state(hass, "last_interval", site).state == "2026-12-14T12:30:00+00:00"
+    before = float(state(hass, "cost_today", site).state)
+
+    supply = ConfigSubentryData(
+        subentry_type="supply_contract",
+        title="Supplier",
+        unique_id=None,
+        data={
+            "valid_from": "2026-12-14",
+            "company": "Supplier",
+            "pricing": "spot",
+            "margin": 1.255,
+            "prices_include_vat": True,
+        },
+    )
+    from homeassistant.config_entries import ConfigSubentry
+
+    hass.config_entries.async_add_subentry(site, ConfigSubentry(**supply))
+    await hass.async_block_till_done()
+    # The new margin reached every interval of the day, not only new ones.
+    after = float(state(hass, "cost_today", site).state)
+    assert after == pytest.approx(before + 0.01255 * 0.25 * 59, rel=1e-6)
+    assert state(hass, "buy_price", site).attributes["supplier"] == "Supplier"
+
+
+async def test_recalculate_action(hass: HomeAssistant, site: MockConfigEntry) -> None:
+    result = await hass.services.async_call(
+        DOMAIN,
+        "recalculate",
+        {"config_entry_id": site.entry_id, "start": "2026-12-14"},
+        blocking=True,
+        return_response=True,
+    )
+    assert result == {"intervals": 55}
+    await async_wait_recording_done(hass)
+
+
+async def test_unload_and_remove(hass: HomeAssistant, site: MockConfigEntry) -> None:
+    path = hass.config.path(DOMAIN, f"{site.entry_id}.db")
+    assert await hass.config_entries.async_unload(site.entry_id)
+    assert site.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN in hass.data
+    assert not hass.data[DOMAIN].managers
+    await hass.config_entries.async_remove(site.entry_id)
+    import os
+
+    assert not await hass.async_add_executor_job(os.path.exists, path)
+
+
+def test_changed_from() -> None:
+    old = {"a": ("vat_rate", {"valid_from": "2024-01-01", "vat_percent": 24})}
+    new = {
+        "a": ("vat_rate", {"valid_from": "2024-01-01", "vat_percent": 24}),
+        "b": ("grid_tariff", {"valid_from": "2026-04-01"}),
+    }
+    assert changed_from(old, new) == date(2026, 4, 1)
+    assert changed_from(new, new) is None
+    changed = {"a": ("vat_rate", {"valid_from": "2024-02-01", "vat_percent": 24})}
+    assert changed_from(old, changed) == date(2024, 1, 1)
+
+
+async def test_diagnostics(hass: HomeAssistant, site: MockConfigEntry) -> None:
+    from custom_components.electricity_cost.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    hass.config_entries.async_update_entry(site, options={"entsoe_token": "secret"})
+    await hass.async_block_till_done()
+    result = await async_get_config_entry_diagnostics(hass, site)
+    assert result["options"]["entsoe_token"] == "**REDACTED**"
+    assert result["ledger"]["last_interval"].startswith("2026-12-14")
+    assert result["prices"]["area"] == "FI"
