@@ -58,10 +58,10 @@ DEFAULT_VAT_FI: Final = [
     (date(2023, 5, 1), 24.0),
     (date(2024, 9, 1), 25.5),
 ]
-# Electricity tax class I incl. security of supply fee, EUR/kWh excl. VAT.
+# Electricity tax class I incl. security of supply fee, EUR/kWh excl. VAT
+# (2.24 + 0.013 c/kWh; 2.82752 c/kWh incl. 25.5 % VAT on 2026 invoices).
 DEFAULT_TAX_FI: Final = [
     (date(2015, 1, 1), 0.02253),
-    (date(2026, 1, 1), 0.02325),
 ]
 
 STORAGE_VERSION: Final = 1

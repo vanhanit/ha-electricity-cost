@@ -54,7 +54,7 @@ async def test_user_flow_seeds_finnish_defaults(hass: HomeAssistant) -> None:
     assert entry.data["area"] == "FI"
     kinds = sorted(sub.subentry_type for sub in entry.subentries.values())
     assert kinds.count("vat_rate") == 4
-    assert kinds.count("electricity_tax") == 2
+    assert kinds.count("electricity_tax") == 1
 
     # The same meter cannot be used twice.
     result = await hass.config_entries.flow.async_init(
@@ -166,8 +166,8 @@ async def test_subentry_add_validate_and_reconfigure(hass: HomeAssistant) -> Non
         ),
         (
             "electricity_tax",
-            {"valid_from": "2026-01-01", "tax": 2.325, "prices_include_vat": False},
-            "2.325 c/kWh (2026-01-01)",
+            {"valid_from": "2026-01-01", "tax": 2.253, "prices_include_vat": False},
+            "2.253 c/kWh (2026-01-01)",
         ),
         (
             "vat_rate",

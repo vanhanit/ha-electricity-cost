@@ -384,7 +384,7 @@ class TaxFlow(PeriodFlow):
     ]
 
     def title(self, data: dict[str, Any]) -> str:
-        """E.g. '2.325 c/kWh (2026-01-01)'."""
+        """E.g. '2.253 c/kWh (2015-01-01)'."""
         return f"{data[CONF_TAX]:g} c/kWh ({data[CONF_VALID_FROM]})"
 
 

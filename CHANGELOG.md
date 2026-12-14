@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Fix: new sites no longer get a made-up 2.325 c/kWh electricity tax from
+  2026. The tax is still 2.253 c/kWh excl. VAT (2.82752 c/kWh incl. 25.5 %
+  VAT). Existing sites: edit or delete the 2026-01-01 tax item.
+
 ## 0.2.0
 
 - Old spot prices come from Elering's open API (FI, EE), no key needed.

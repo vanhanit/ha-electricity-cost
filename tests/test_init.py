@@ -89,7 +89,7 @@ async def test_setup_prices_today(hass: HomeAssistant, site: MockConfigEntry) ->
     assert spot.attributes["tomorrow_valid"] is True
     assert len(spot.attributes["raw_today"]) == 96
     buy = state(hass, "buy_price", site)
-    expected = (0.1 + 0.02325) * 1.255 + 0.0483
+    expected = (0.1 + 0.02253) * 1.255 + 0.0483
     assert float(buy.state) == pytest.approx(expected, abs=1e-5)
     assert buy.attributes["grid_operator"] == "Vasa Elnät"
     cost = state(hass, "cost_today", site)

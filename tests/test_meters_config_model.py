@@ -74,11 +74,11 @@ def test_build_site_model_converts_ui_prices() -> None:
     assert price.vat_percent == 25.5
     assert price.transfer == pytest.approx(0.0483 / 1.255)
     assert price.margin == pytest.approx(0.00502 / 1.255)
-    assert price.tax == pytest.approx(0.02325)
+    assert price.tax == pytest.approx(0.02253)
     assert price.parts_incl_vat()["transfer"] == pytest.approx(0.0483)
-    assert price.parts_incl_vat()["tax"] == pytest.approx(0.02917875)
+    assert price.parts_incl_vat()["tax"] == pytest.approx(0.02827515)
     assert site.prices.sell_price(at, 0.10).net == pytest.approx(0.097)
     assert site.investments[0].bought_on == date(2027, 5, 1)
-    # Before 2026 the older tax applies.
+    # Same tax rate in 2025 (2.82752 c/kWh incl. VAT on a January 2026 bill).
     old = site.prices.buy_price(datetime(2025, 6, 1, tzinfo=UTC), 0.1)
     assert old.tax == pytest.approx(0.02253)
