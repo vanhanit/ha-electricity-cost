@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- New sensor *Price now (c/kWh)* with all attributes of the custom Nord
+  Pool integration, so it can take over `sensor.nordpool` and keep
+  templates, automations and cards working.
+- The price sensors also get the Nord Pool day statistics: `current_price`,
+  `average`, `min`, `max`, `mean`, `peak`, `off_peak_1`, `off_peak_2`,
+  `low_price`, `price_percent_to_average`.
+- New date entity *Show day* and sensor *Selected day*: any day of the
+  history, quarter by quarter, with the cost of each device.
+- Price lists are no longer written to the recorder database.
+
 ## 0.2.1
 
 - Fix: new sites no longer get a made-up 2.325 c/kWh electricity tax from

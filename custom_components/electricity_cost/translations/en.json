@@ -398,6 +398,17 @@
       },
       "device_cost_month_named": {
         "name": "{device} cost this month"
+      },
+      "buy_price_cents": {
+        "name": "Price now (c/kWh)"
+      },
+      "day_detail": {
+        "name": "Selected day"
+      }
+    },
+    "date": {
+      "selected_day": {
+        "name": "Show day"
       }
     }
   },

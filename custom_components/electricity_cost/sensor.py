@@ -28,6 +28,9 @@ from .domain.tariffs import incl_vat
 
 EUR = "EUR"
 EUR_KWH = "EUR/kWh"
+CENTS_KWH = "c/kWh"
+# Price lists of today and tomorrow: shown, but too big for the database.
+PRICE_LISTS = frozenset({"raw_today", "raw_tomorrow", "today", "tomorrow"})
 PARALLEL_UPDATES = 0
 
 
@@ -130,6 +133,14 @@ SENSORS: tuple[SiteSensorDescription, ...] = (
         lambda d: _round(d.buy.total_incl_vat if d.buy else None),
         attrs=_buy_attrs,
     ),
+    SiteSensorDescription(
+        key="buy_price_cents",
+        translation_key="buy_price_cents",
+        native_unit_of_measurement=CENTS_KWH,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda d: round(d.buy.total_incl_vat * 100, 3) if d.buy else None,
+    ),
     _price("sell_price", lambda d: _round(d.sell.net if d.sell else None)),
     _price(
         "spot_price_incl_vat",
@@ -196,6 +207,7 @@ async def async_setup_entry(
     entities: list[SensorEntity] = [
         SiteSensor(coordinator, description) for description in SENSORS
     ]
+    entities.append(DayDetailSensor(coordinator))
     for device in coordinator.ledger.meters.devices:
         entities.append(DeviceCostSensor(coordinator, device, "device_cost_today"))
         entities.append(DeviceCostSensor(coordinator, device, "device_cost_month"))
@@ -225,6 +237,7 @@ class SiteSensor(SiteEntity, SensorEntity):
     """A value of the site."""
 
     entity_description: SiteSensorDescription
+    _unrecorded_attributes = PRICE_LISTS
 
     def __init__(
         self, coordinator: SiteCoordinator, description: SiteSensorDescription
@@ -248,17 +261,72 @@ class SiteSensor(SiteEntity, SensorEntity):
             if self.entity_description.attrs
             else {}
         )
-        if self.entity_description.key in ("buy_price", "spot_price"):
-            model = self.coordinator.ledger.model.prices
-            if self.entity_description.key == "buy_price":
-                attrs |= self.coordinator.prices.as_nordpool_attributes(
-                    lambda at, spot: model.buy_price(at, spot).total_incl_vat
-                )
-            else:
-                attrs |= self.coordinator.prices.as_nordpool_attributes(
-                    lambda _at, spot: spot
-                )
+        key = self.entity_description.key
+        model = self.coordinator.ledger.model.prices
+        prices = self.coordinator.prices
+        if key == "buy_price":
+            attrs |= prices.as_nordpool_attributes(
+                lambda at, spot: model.buy_price(at, spot).total_incl_vat
+            )
+        elif key == "spot_price":
+            attrs |= prices.as_nordpool_attributes(lambda _at, spot: spot)
+        elif key == "buy_price_cents":
+            attrs |= _cents_attrs(self.coordinator, data)
         return attrs or None
+
+
+def _cents_attrs(coordinator: SiteCoordinator, data: SiteData) -> dict[str, Any]:
+    """Return the attributes of the custom Nord Pool integration, in c/kWh.
+
+    Templates and cards written for ``sensor.nordpool`` keep working when
+    this sensor takes over its entity ID.
+    """
+    model = coordinator.ledger.model.prices
+    attrs = coordinator.prices.as_nordpool_attributes(
+        lambda at, spot: model.buy_price(at, spot).total_incl_vat,
+        scale=100,
+        datetimes=True,
+    )
+    extra = None
+    if data.buy is not None and data.spot is not None:
+        extra = round(
+            data.buy.total_incl_vat - incl_vat(data.spot, data.buy.vat_percent), 7
+        )
+    return {
+        **attrs,
+        "unit": "kWh",
+        "currency": "EUR",
+        "region": coordinator.ledger.area,
+        "price_in_cents": True,
+        "additional_costs_current_hour": extra,
+    }
+
+
+class DayDetailSensor(SiteEntity, SensorEntity):
+    """The cost of the chosen day, with every quarter in the attributes."""
+
+    _attr_translation_key = "day_detail"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_native_unit_of_measurement = EUR
+    _attr_suggested_display_precision = 2
+    _unrecorded_attributes = frozenset({"quarters", "devices"})
+
+    def __init__(self, coordinator: SiteCoordinator) -> None:
+        """Create for a site."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_day_detail"
+
+    @property
+    def native_value(self) -> float | None:
+        """Net cost of the day."""
+        detail = self.coordinator.day_detail
+        return round(detail.summary.net_cost, 4) if detail else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Totals and the quarters of the day."""
+        detail = self.coordinator.day_detail
+        return detail.attributes() if detail else None
 
 
 class DeviceCostSensor(SensorEntity, CoordinatorEntity[SiteCoordinator]):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date as Date  # "date" is the name of the date platform
 import logging
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,7 @@ from .site_ledger import SiteLedger, SiteMeters
 from .spot_prices import SpotPriceManager, SpotPriceStore
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.DATE, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type ElectricityCostConfigEntry = ConfigEntry[SiteCoordinator]
@@ -57,7 +57,7 @@ class DomainData:
     snapshots: dict[str, dict[str, tuple[str, dict[str, Any]]]] = field(
         default_factory=dict
     )
-    pending_recalc: dict[str, date] = field(default_factory=dict)
+    pending_recalc: dict[str, Date] = field(default_factory=dict)
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -87,10 +87,10 @@ def _snapshot(entry: ConfigEntry) -> dict[str, tuple[str, dict[str, Any]]]:
 def changed_from(
     old: dict[str, tuple[str, dict[str, Any]]],
     new: dict[str, tuple[str, dict[str, Any]]],
-) -> date | None:
+) -> Date | None:
     """Earliest start date among added, removed or changed price periods."""
     days = [
-        date.fromisoformat(str(item[1][CONF_VALID_FROM]))
+        Date.fromisoformat(str(item[1][CONF_VALID_FROM]))
         for key in old.keys() | new.keys()
         if old.get(key) != new.get(key)
         for item in (old.get(key), new.get(key))
@@ -136,7 +136,7 @@ async def async_setup_entry(
         model=model,
         db=db,
         prices=shared.store,
-        history_start=dt_util.start_of_local_day(date.fromisoformat(history_start))
+        history_start=dt_util.start_of_local_day(Date.fromisoformat(history_start))
         if history_start
         else None,
         solar_valuation=SolarValuation(
@@ -154,7 +154,7 @@ async def async_setup_entry(
         )
         await hass.async_add_executor_job(
             db.delete_from,
-            dt_util.start_of_local_day(max(pending, date(1970, 1, 2))),
+            dt_util.start_of_local_day(max(pending, Date(1970, 1, 2))),
         )
     shared.snapshots[entry.entry_id] = _snapshot(entry)
     shared.settings[entry.entry_id] = _settings(entry)
@@ -195,7 +195,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     since = changed_from(shared.snapshots.get(entry.entry_id, {}), _snapshot(entry))
     if shared.settings.get(entry.entry_id, {}) != _settings(entry):
         # Other meters or devices: everything is priced again.
-        since = date.min
+        since = Date.min
     if since is not None:
         previous = shared.pending_recalc.get(entry.entry_id)
         shared.pending_recalc[entry.entry_id] = (

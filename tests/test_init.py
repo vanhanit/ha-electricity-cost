@@ -332,3 +332,77 @@ async def test_no_history_source_outside_elering(
             return_response=True,
         )
     site.runtime_data.prices.area = "FI"
+
+
+async def test_cents_sensor_is_nordpool_compatible(
+    hass: HomeAssistant, site: MockConfigEntry
+) -> None:
+    cents = state(hass, "buy_price_cents", site)
+    buy = state(hass, "buy_price", site)
+    assert cents.attributes["unit_of_measurement"] == "c/kWh"
+    assert float(cents.state) == pytest.approx(float(buy.state) * 100, abs=1e-3)
+    attrs = cents.attributes
+    assert attrs["price_in_cents"] is True
+    assert attrs["current_price"] == pytest.approx(float(cents.state), abs=1e-3)
+    assert len(attrs["today"]) == 96
+    assert attrs["tomorrow_valid"] is True
+    first = attrs["raw_today"][0]
+    # Datetimes, as the custom Nord Pool integration has them.
+    assert first["start"].isoformat() == "2026-12-14T00:00:00+02:00"
+    assert first["value"] == pytest.approx(attrs["today"][0])
+    today = attrs["today"]
+    assert attrs["min"] == min(today)
+    assert attrs["max"] == max(today)
+    assert attrs["average"] == pytest.approx(sum(today) / len(today), abs=1e-3)
+    for key in ("mean", "peak", "off_peak_1", "off_peak_2"):
+        assert attrs["min"] <= attrs[key] <= attrs["max"]
+    assert attrs["low_price"] is (attrs["current_price"] < attrs["average"])
+    assert attrs["additional_costs_current_hour"] == pytest.approx(
+        float(buy.state) - 0.1 * 1.255, abs=1e-5
+    )
+    # The EUR sensors get the same day statistics.
+    assert buy.attributes["average"] == pytest.approx(attrs["average"] / 100, abs=1e-5)
+
+
+async def test_day_detail_and_selected_day(
+    hass: HomeAssistant, site: MockConfigEntry
+) -> None:
+    detail = state(hass, "day_detail", site)
+    intervals = 4 * 14 - 1
+    assert detail.attributes["day"] == "2026-12-14"
+    assert len(detail.attributes["quarters"]) == intervals
+    assert detail.attributes["devices"] == {
+        "Tvättmaskin": pytest.approx(
+            float(state(hass, "device_cost_today_sensor_washer_energy", site).state),
+            abs=1e-3,
+        )
+    }
+    today = state(hass, "cost_today", site)
+    assert float(detail.state) == pytest.approx(float(today.state), abs=1e-3)
+
+    registry = er.async_get(hass)
+    picker = registry.async_get_entity_id(
+        "date", DOMAIN, f"{site.entry_id}_selected_day"
+    )
+    assert picker
+    assert hass.states.get(picker).state == "2026-12-14"
+
+    await hass.services.async_call(
+        "date",
+        "set_value",
+        {"entity_id": picker, "date": "2026-12-13"},
+        blocking=True,
+    )
+    detail = state(hass, "day_detail", site)
+    assert hass.states.get(picker).state == "2026-12-13"
+    assert detail.attributes["day"] == "2026-12-13"
+    assert detail.attributes["quarters"] == []
+    assert float(detail.state) == 0
+
+    await hass.services.async_call(
+        "date",
+        "set_value",
+        {"entity_id": picker, "date": "2026-12-14"},
+        blocking=True,
+    )
+    assert state(hass, "day_detail", site).attributes["day"] == "2026-12-14"

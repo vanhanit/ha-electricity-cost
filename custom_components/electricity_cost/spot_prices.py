@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import SPOT_STORAGE_KEY, STORAGE_VERSION
 from .domain.intervals import INTERVAL, floor_interval, local_day_bounds
+from .domain.price_stats import day_stats
 from .providers.base import PricePoint, PriceProvider, ProviderError, is_complete_day
 from .providers.nordpool import NordPoolProvider
 from .providers.schedule import next_fetch
@@ -222,28 +223,56 @@ class SpotPriceManager:
             update()
 
     def as_nordpool_attributes(
-        self, vat_and_fees: Callable[[datetime, float], float]
+        self,
+        vat_and_fees: Callable[[datetime, float], float],
+        *,
+        scale: float = 1.0,
+        datetimes: bool = False,
     ) -> dict[str, Any]:
         """Attributes in the style of the custom Nord Pool integration.
 
-        ``vat_and_fees`` turns a spot price into the price to show, so
-        templates written for that integration keep working.
+        ``vat_and_fees`` turns a spot price into the price to show and
+        ``scale`` its unit (100 for cents), so templates written for that
+        integration keep working. With ``datetimes`` the start and end of
+        each price are datetime objects, as that integration has them.
         """
-        today = dt_util.now().date()
+        now = dt_util.now()
+        today = now.date()
         tomorrow = today + timedelta(days=1)
+        digits = 3 if scale >= 100 else 5
 
         def raw(day: date) -> list[dict[str, Any]]:
-            return [
-                {
-                    "start": dt_util.as_local(p.start).isoformat(),
-                    "end": dt_util.as_local(p.start + INTERVAL).isoformat(),
-                    "value": round(vat_and_fees(p.start, p.eur_per_kwh), 5),
-                }
-                for p in self.day_points(day)
-            ]
+            items = []
+            for p in self.day_points(day):
+                start = dt_util.as_local(p.start)
+                end = dt_util.as_local(p.start + INTERVAL)
+                items.append(
+                    {
+                        "start": start if datetimes else start.isoformat(),
+                        "end": end if datetimes else end.isoformat(),
+                        "value": round(
+                            vat_and_fees(p.start, p.eur_per_kwh) * scale, digits
+                        ),
+                    }
+                )
+            return items
 
         raw_today, raw_tomorrow = raw(today), raw(tomorrow)
+        stats = day_stats(
+            [
+                (
+                    item["start"]
+                    if datetimes
+                    else datetime.fromisoformat(item["start"]),
+                    item["value"],
+                )
+                for item in raw_today
+            ],
+            now,
+            digits,
+        )
         return {
+            **stats,
             "raw_today": raw_today,
             "raw_tomorrow": raw_tomorrow,
             "today": [item["value"] for item in raw_today],

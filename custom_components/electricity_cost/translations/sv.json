@@ -398,6 +398,17 @@
       },
       "device_cost_month_named": {
         "name": "{device} elkostnad denna månad"
+      },
+      "buy_price_cents": {
+        "name": "Elpris nu (c/kWh)"
+      },
+      "day_detail": {
+        "name": "Vald dag"
+      }
+    },
+    "date": {
+      "selected_day": {
+        "name": "Visa dag"
       }
     }
   },

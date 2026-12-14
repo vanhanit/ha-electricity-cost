@@ -96,6 +96,7 @@ Every site gets a device *Electricity <site>* with these sensors:
 | Spot price | EUR/kWh | Excl. VAT. Attributes `raw_today`, `raw_tomorrow`, `today`, `tomorrow`, `tomorrow_valid`. |
 | Spot price incl. VAT | EUR/kWh | |
 | Price now | EUR/kWh | Everything incl. VAT; attributes with each part, supplier, grid operator and the same `raw_today`/`raw_tomorrow` lists. |
+| Price now (c/kWh) | c/kWh | The same price in cents, with every attribute of the custom Nord Pool integration (see below). |
 | Sell price now | EUR/kWh | What an exported kWh earns. |
 | Cost today / this month / this year | EUR | Net cost; attributes split it into parts. |
 | Average price today / this month / this year | EUR/kWh | Weighted by consumption, fees included. |
@@ -104,16 +105,44 @@ Every site gets a device *Electricity <site>* with these sensors:
 | Battery energy, Battery energy price | kWh, EUR/kWh | Average cost of the stored energy. |
 | Savings total, Paid back | EUR, % | Payback attributes: invested, remaining, days left. |
 | Last priced interval | timestamp | Diagnostic. |
+| Selected day | EUR | Net cost of the day picked with *Show day*; attribute `quarters` lists every 15 minutes (kWh bought, sold and used, cost, price, spot price), `devices` the cost of each device that day. |
 
-The `raw_today`/`raw_tomorrow` attributes follow the shape of the popular
-custom Nord Pool integration, so templates written for it keep working.
+And a date entity *Show day* (configuration) that picks the day *Selected
+day* shows. Today is the default and follows the clock; the pick survives
+restarts. With a date tile and an apexcharts card you can look at any day
+in the history, 15 minutes at a time.
+
+### Replacing the custom Nord Pool integration
+
+The price sensors carry the attributes of the popular custom Nord Pool
+integration: `raw_today`, `raw_tomorrow`, `today`, `tomorrow`,
+`tomorrow_valid`, `current_price`, `average`, `min`, `max`, `mean` (the
+median), `peak` (08–20), `off_peak_1` (00–08), `off_peak_2` (20–24),
+`low_price` and `price_percent_to_average`. *Price now (c/kWh)* also has
+`price_in_cents`, `currency`, `region` and `additional_costs_current_hour`
+(EUR/kWh on top of the spot price incl. VAT), and its `start`/`end` values
+are datetimes, as in that integration.
+
+To move over: remove the Nord Pool integration's entries, then rename
+*Price now (c/kWh)* to the entity ID the old sensor had (for example
+`sensor.nordpool`). Templates, automations and cards that read it keep
+working, now with your real price: spot, margin, transfer and tax incl. VAT.
+
+The lists of prices are not stored in the recorder database (they are
+large and change once a day).
 
 Each costed device gets *Electricity cost today* and *Electricity cost this
 month*.
 
 ## Statistics for graphs
 
-Hourly external statistics are written per site, with ids such as:
+Hourly external statistics are written per site (Home Assistant's
+external statistics are hourly). The 15-minute details stay in the site's
+own ledger: see *Selected day* above. They are built from the 5-minute
+statistics of your meters as far back as the recorder keeps them, and from
+hourly statistics, split evenly, before that.
+
+The ids are, for example:
 
 ```
 electricity_cost:hemma_net_cost        electricity_cost:hemma_grid_import_kwh
