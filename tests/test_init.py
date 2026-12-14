@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
@@ -159,14 +160,6 @@ async def test_summary_and_prices_actions(
             blocking=True,
             return_response=True,
         )
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            "backfill_prices",
-            {"config_entry_id": site.entry_id, "start": "2026-12-01"},
-            blocking=True,
-            return_response=True,
-        )
 
 
 async def test_time_passes_and_new_contract_recalculates(
@@ -196,7 +189,7 @@ async def test_time_passes_and_new_contract_recalculates(
     await hass.async_block_till_done()
     # The new margin reached every interval of the day, not only new ones.
     after = float(state(hass, "cost_today", site).state)
-    assert after == pytest.approx(before + 0.01255 * 0.25 * 59, rel=1e-6)
+    assert after == pytest.approx(before + 0.01255 * 0.25 * 59, abs=2e-4)
     assert state(hass, "buy_price", site).attributes["supplier"] == "Supplier"
 
 
@@ -247,3 +240,95 @@ async def test_diagnostics(hass: HomeAssistant, site: MockConfigEntry) -> None:
     assert result["options"]["entsoe_token"] == "**REDACTED**"
     assert result["ledger"]["last_interval"].startswith("2026-12-14")
     assert result["prices"]["area"] == "FI"
+
+
+async def test_backfill_prices_history(
+    hass: HomeAssistant, site: MockConfigEntry
+) -> None:
+    """Elering fills old days and the ledger is priced from the start."""
+    old = FakeProvider()
+    old.name = "Elering"
+    with patch(
+        "custom_components.electricity_cost.backfill.EleringProvider",
+        return_value=old,
+    ):
+        result = await hass.services.async_call(
+            DOMAIN,
+            "backfill_prices",
+            {"config_entry_id": site.entry_id, "start": "2026-12-12"},
+            blocking=True,
+            return_response=True,
+        )
+    assert result["source"] == "Elering"
+    assert result["changed"] == 2 * 96
+    assert result["recalculated"] is True
+    assert result["missing_days"] == []
+    # Only the missing days were asked for.
+    assert len(old.calls) == 1
+    summary = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": site.entry_id, "start": "2026-12-12", "period": "day"},
+        blocking=True,
+        return_response=True,
+    )
+    # History start is 14 Dec, so older days are not priced.
+    assert [row["start"] for row in summary["rows"]] == ["2026-12-14"]
+
+
+async def test_auto_backfill_at_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fake_prices: FakeProvider,
+    fake_meters: FakeMeters,
+) -> None:
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    freezer.move_to(NOW)
+    old = FakeProvider()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "site_name": "Garaget",
+            "area": "FI",
+            "grid_import": fake_meters.grid,
+            "history_start": "2026-12-10",
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.electricity_cost.backfill.EleringProvider",
+        return_value=old,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert old.calls
+    summary = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": entry.entry_id, "start": "2026-12-10", "period": "day"},
+        blocking=True,
+        return_response=True,
+    )
+    assert [row["start"] for row in summary["rows"]] == [
+        "2026-12-10",
+        "2026-12-11",
+        "2026-12-12",
+        "2026-12-13",
+        "2026-12-14",
+    ]
+    assert summary["rows"][0]["intervals"] == 96
+
+
+async def test_no_history_source_outside_elering(
+    hass: HomeAssistant, site: MockConfigEntry
+) -> None:
+    site.runtime_data.prices.area = "SE3"
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "backfill_prices",
+            {"config_entry_id": site.entry_id, "start": "2026-12-01"},
+            blocking=True,
+            return_response=True,
+        )
+    site.runtime_data.prices.area = "FI"

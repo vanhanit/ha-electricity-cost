@@ -12,7 +12,7 @@
           "history_start": "Räkna historik från"
         },
         "data_description": {
-          "history_start": "Lämna tomt för att börja från det äldsta kända spotpriset. Priser äldre än cirka två månader kräver en ENTSO-E-nyckel (inställningar)."
+          "history_start": "Gamla spotpriser hämtas automatiskt från detta datum. Lämna tomt för att bara räkna framåt."
         }
       }
     },
@@ -38,7 +38,7 @@
         "data_description": {
           "devices": "Varje apparat får kostnad per dag och månad, visad på apparatens egen enhet.",
           "solar_valuation": "Gratis gör att solel inte kostar något. Förlorat försäljningspris värderar den till vad en försäljning hade gett.",
-          "entsoe_token": "Gratis från transparency.entsoe.eu. Används av åtgärden 'Hämta gamla spotpriser' för äldre historik."
+          "entsoe_token": "Valfritt. Utan nyckel hämtas gamla priser för FI och EE från Elerings öppna gränssnitt. Med nyckel används ENTSO-E i stället."
         }
       }
     }
@@ -414,14 +414,14 @@
     "range_too_long": {
       "message": "Data per kvart och timme kan hämtas för högst 62 dagar åt gången."
     },
-    "no_entsoe_token": {
-      "message": "Lägg först till en ENTSO-E-nyckel i platsens inställningar."
-    },
     "entsoe_auth": {
       "message": "ENTSO-E godkände inte nyckeln."
     },
     "provider_error": {
       "message": "Hämtningen av priser misslyckades: {error}"
+    },
+    "no_history_source": {
+      "message": "Det finns ingen öppen priskälla för detta elområde. Lägg till en ENTSO-E-nyckel i platsens inställningar."
     }
   },
   "services": {
@@ -481,7 +481,7 @@
     },
     "backfill_prices": {
       "name": "Hämta gamla spotpriser",
-      "description": "Hämta gamla spotpriser från ENTSO-E och prissätt historiken.",
+      "description": "Hämta gamla spotpriser (Elering, eller ENTSO-E om en nyckel finns) och prissätt historiken.",
       "fields": {
         "config_entry_id": {
           "name": "Plats",

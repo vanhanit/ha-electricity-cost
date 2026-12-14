@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device import async_device_info_to_link_from_entity
+from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -91,7 +91,7 @@ def _money(
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=EUR,
         suggested_display_precision=2,
-        value=value,
+        value=lambda data: _round(value(data), 4),
         **kw,
     )
 
@@ -276,9 +276,10 @@ class DeviceCostSensor(SensorEntity, CoordinatorEntity[SiteCoordinator]):
         self._key = key
         entry_id = coordinator.config_entry.entry_id
         self._attr_unique_id = f"{entry_id}_{key}_{slugify(source)}"
-        linked = async_device_info_to_link_from_entity(coordinator.hass, source)
-        if linked:
-            self._attr_device_info = linked
+        device = async_entity_id_to_device(coordinator.hass, source)
+        if device is not None:
+            # Shown on the metered device itself, e.g. "Tvättmaskin".
+            self.device_entry = device
             self._attr_translation_key = key
         else:
             # No device of its own: show it on the site, named after the source.
@@ -294,4 +295,4 @@ class DeviceCostSensor(SensorEntity, CoordinatorEntity[SiteCoordinator]):
         """Cost so far today or this month."""
         data = self.coordinator.data
         summary = data.today if self._key == "device_cost_today" else data.month
-        return summary.devices_cost.get(self._source, 0.0)
+        return round(summary.devices_cost.get(self._source, 0.0), 4)

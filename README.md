@@ -19,8 +19,11 @@ are filled in for you) but works for the Swedish areas and Estonia too.
   12:45 CET (13:45 in Finland). The integration asks then, and every five
   minutes until they are there, and then stays quiet until the next day.
   Prices are stored, so a restart or an outage loses nothing.
-- **Old prices.** Nord Pool only gives about two months back. With a free
-  ENTSO-E token the *Backfill spot prices* action fetches years of history.
+- **Old prices.** Nord Pool only gives about two months back. Older prices
+  for Finland and Estonia come from the open API of Elering, the Estonian
+  grid operator, with no key needed; a site fills its history from its
+  start date by itself. For other areas, or if you prefer, a free ENTSO-E
+  token works too.
 - **Several sites.** Each site (a house, a garage, a summer cottage) has its
   own meter, contracts and figures.
 - **Cost per device.** Pick the devices that have their own energy meter;
@@ -150,7 +153,7 @@ All take `config_entry_id` (the site).
 | `electricity_cost.get_summary` | Rows per `quarter`, `hour`, `day`, `week`, `month` or `year` between `start` and `end`, with every cost part, energy, average prices and device costs, plus a total. 15-minute and hourly rows: at most 62 days per call. |
 | `electricity_cost.get_prices` | Spot, buy and sell price per 15 minutes. |
 | `electricity_cost.recalculate` | Prices the ledger again from `start`. Price period changes do this by themselves. |
-| `electricity_cost.backfill_prices` | Fetches spot prices from ENTSO-E and prices the history they make possible. Returns days still missing. |
+| `electricity_cost.backfill_prices` | Fetches missing spot prices (Elering, or ENTSO-E when a token is set) and prices the history they make possible. Returns days still missing. |
 
 Example: what did each month of 2026 cost?
 
@@ -186,6 +189,12 @@ The ledger is a small SQLite file per site in `config/electricity_cost/`.
 Intervals without a spot price wait until it arrives; intervals without
 meter data (meter offline) are skipped.
 
+## Price history sources
+
+- **Elering** (default for FI and EE): `https://dashboard.elering.ee/api/nps/price`,
+  open, no key, Nord Pool day-ahead prices back to at least 2018.
+- **ENTSO-E** (optional, all areas): needs a free token, see below.
+
 ## ENTSO-E token
 
 1. Register at [transparency.entsoe.eu](https://transparency.entsoe.eu/).
@@ -207,7 +216,7 @@ The code is split in layers:
 - `domain/`: plain Python, no Home Assistant: intervals, dated periods,
   tariffs, energy flows, battery, ledger, summaries, payback. Fully unit
   tested.
-- `providers/`: Nord Pool and ENTSO-E clients and the fetch schedule.
+- `providers/`: Nord Pool, Elering and ENTSO-E clients and the fetch schedule.
 - `ledger_db.py`, `spot_prices.py`, `meters.py`: storage and data access.
 - `site_ledger.py`, `coordinator.py`: the work, run on a schedule.
 - `config_flow.py`, `sensor.py`, `services.py`, `diagnostics.py`: the

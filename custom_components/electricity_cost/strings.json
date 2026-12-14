@@ -12,7 +12,7 @@
           "history_start": "Calculate history from"
         },
         "data_description": {
-          "history_start": "Leave empty to start from the oldest spot price known. Prices older than about two months need an ENTSO-E token (options)."
+          "history_start": "Old spot prices are fetched automatically from this date. Leave empty to only count from now on."
         }
       }
     },
@@ -38,7 +38,7 @@
         "data_description": {
           "devices": "Each gets a daily and monthly cost, shown on its own device.",
           "solar_valuation": "Free makes solar energy cost nothing. Opportunity values it at what selling it would have earned.",
-          "entsoe_token": "Free from transparency.entsoe.eu. Used by the 'Backfill spot prices' action for old history."
+          "entsoe_token": "Optional. Without a token, old prices for FI and EE come from Elering's open API. With a token ENTSO-E is used instead."
         }
       }
     }
@@ -414,14 +414,14 @@
     "range_too_long": {
       "message": "15-minute and hourly data can be asked for at most 62 days at a time."
     },
-    "no_entsoe_token": {
-      "message": "Add an ENTSO-E token in the site's settings first."
-    },
     "entsoe_auth": {
       "message": "ENTSO-E refused the token."
     },
     "provider_error": {
       "message": "Fetching prices failed: {error}"
+    },
+    "no_history_source": {
+      "message": "There is no open price source for this area. Add an ENTSO-E token in the site settings."
     }
   },
   "services": {
@@ -481,7 +481,7 @@
     },
     "backfill_prices": {
       "name": "Backfill spot prices",
-      "description": "Fetch old spot prices from ENTSO-E and price the history.",
+      "description": "Fetch old spot prices (Elering, or ENTSO-E when a token is set) and price the history.",
       "fields": {
         "config_entry_id": {
           "name": "Site",

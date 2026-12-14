@@ -16,22 +16,19 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
+from .backfill import async_backfill, history_provider
 from .const import (
-    CONF_ENTSOE_TOKEN,
     DOMAIN,
     SERVICE_BACKFILL_PRICES,
     SERVICE_GET_PRICES,
     SERVICE_GET_SUMMARY,
     SERVICE_RECALCULATE,
 )
-from .domain.intervals import floor_interval
 from .domain.summary import Period, Summary, period_start
 from .providers.base import AuthenticationError, ProviderError
-from .providers.entsoe import EntsoeProvider
 
 ATTR_ENTRY = "config_entry_id"
 ATTR_START = "start"
@@ -190,12 +187,6 @@ async def _async_recalculate(hass: HomeAssistant, call: ServiceCall) -> ServiceR
     return {"intervals": written}
 
 
-async def _async_recalculate_all(coordinator: Any, start: datetime) -> None:
-    await coordinator.ledger.async_recalculate(start)
-    await coordinator.ledger.async_catch_up()
-    await coordinator.async_request_refresh()
-
-
 async def _async_get_prices(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     coordinator = _coordinator(hass, call)
     start, end = _range(call)
@@ -223,20 +214,14 @@ async def _async_get_prices(hass: HomeAssistant, call: ServiceCall) -> ServiceRe
 
 async def _async_backfill(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     coordinator = _coordinator(hass, call)
-    entry = coordinator.config_entry
-    token = entry.options.get(CONF_ENTSOE_TOKEN) or entry.data.get(CONF_ENTSOE_TOKEN)
-    if not token:
+    provider = history_provider(hass, coordinator)
+    if provider is None:
         raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="no_entsoe_token"
+            translation_domain=DOMAIN, translation_key="no_history_source"
         )
     start, end = _range(call)
-    provider = EntsoeProvider(
-        async_get_clientsession(hass), token, coordinator.prices.area
-    )
     try:
-        changed = await coordinator.prices.async_fill(
-            provider, _local_start(start), floor_interval(_local_start(end))
-        )
+        result = await async_backfill(hass, coordinator, provider, start, end)
     except AuthenticationError as err:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="entsoe_auth"
@@ -247,23 +232,11 @@ async def _async_backfill(hass: HomeAssistant, call: ServiceCall) -> ServiceResp
             translation_key="provider_error",
             translation_placeholders={"error": str(err)},
         ) from err
-    first = await hass.async_add_executor_job(coordinator.ledger.db.first_start)
-    recalculate = changed > 0 and (first is None or first > _local_start(start))
-    if recalculate:
-        # Older prices exist now: price the history that could not be priced.
-        entry.async_create_background_task(
-            hass,
-            _async_recalculate_all(coordinator, _local_start(start)),
-            f"{DOMAIN} recalculate {coordinator.ledger.site}",
-        )
-    tz = dt_util.get_default_time_zone()
-    missing = coordinator.prices.store.missing_days(
-        coordinator.prices.area, start, end, tz
-    )
     return {
-        "changed": changed,
-        "recalculating": recalculate,
-        "missing_days": [day.isoformat() for day in missing],
+        "source": result.source,
+        "changed": result.changed,
+        "recalculated": result.recalculated,
+        "missing_days": [day.isoformat() for day in result.missing_days],
     }
 
 

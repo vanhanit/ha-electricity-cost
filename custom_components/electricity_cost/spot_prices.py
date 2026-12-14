@@ -7,6 +7,7 @@ prices on the publish schedule and tells its listeners when they change.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 import logging
@@ -112,6 +113,7 @@ class SpotPriceManager:
             async_get_clientsession(hass), area
         )
         self._listeners: list[Callable[[], None]] = []
+        self.fill_lock = asyncio.Lock()
         self._unsub_timer: CALLBACK_TYPE | None = None
         self.last_error: str | None = None
         self.last_success: datetime | None = None

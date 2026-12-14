@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -201,3 +202,73 @@ def test_next_fetch(
 ) -> None:
     result = next_fetch(now, HEL, have_today=have_today, have_tomorrow=have_tomorrow)
     assert result == expected
+
+
+# --- Elering ------------------------------------------------------------
+
+from custom_components.electricity_cost.providers.elering import (  # noqa: E402
+    EleringProvider,
+    parse_prices,
+)
+
+
+def test_parse_elering_hours_then_quarters() -> None:
+    """Real answer around the switch to 15-minute prices on 1 Oct 2025."""
+    payload = load("elering_2025-09-30.json")
+    points = parse_prices(payload, "FI")
+    starts = [p.start for p in points]
+    assert starts[0] == datetime(2025, 9, 30, 21, tzinfo=UTC)
+    # Hourly prices spread over quarters, then real quarters; no gaps.
+    assert all(b - a == timedelta(minutes=15) for a, b in pairs(starts))
+    first_hour = {p.eur_per_kwh for p in points[:4]}
+    assert len(first_hour) == 1
+    assert points[0].eur_per_kwh == payload["data"]["fi"][0]["price"] / 1000
+
+
+def pairs(items: list[datetime]) -> list[tuple[datetime, datetime]]:
+    return list(itertools.pairwise(items))
+
+
+def test_parse_elering_edges() -> None:
+    hour = datetime(2025, 1, 1, tzinfo=UTC).timestamp()
+    alone = {"success": True, "data": {"fi": [{"timestamp": hour, "price": 50}]}}
+    assert len(parse_prices(alone, "FI")) == 4
+    gap = {
+        "success": True,
+        "data": {
+            "fi": [
+                {"timestamp": hour, "price": 50},
+                {"timestamp": hour + 5 * 3600, "price": 60},
+            ]
+        },
+    }
+    # A 5-hour hole is missing data, not a 5-hour price.
+    assert len(parse_prices(gap, "FI")) == 8
+    end = datetime.fromtimestamp(hour, UTC) + timedelta(minutes=30)
+    assert len(parse_prices(alone, "FI", end)) == 2
+    with pytest.raises(ProviderError, match="success"):
+        parse_prices({"success": False}, "FI")
+    with pytest.raises(ProviderError, match="unexpected"):
+        parse_prices({"success": True, "data": {"fi": [{"price": 1}]}}, "FI")
+
+
+async def test_elering_fetch_and_errors() -> None:
+    payload = load("elering_2025-09-30.json")
+    session = FakeSession([FakeResponse(200, payload)])
+    provider = EleringProvider(session, "FI")  # type: ignore[arg-type]
+    start = datetime(2025, 9, 30, 21, tzinfo=UTC)
+    points = await provider.async_fetch(start, start + timedelta(hours=2))
+    assert len(points) == 8
+    assert session.calls[0]["start"] == "2025-09-30T21:00:00.000Z"
+    # One hour past the end, so the last entry's length is known.
+    assert session.calls[0]["end"] == "2025-10-01T00:00:00.000Z"
+
+    with pytest.raises(ValueError, match="area"):
+        EleringProvider(FakeSession([]), "SE3")  # type: ignore[arg-type]
+    failing = EleringProvider(
+        FakeSession([FakeResponse(502, None), aiohttp.ClientError("down")]),  # type: ignore[arg-type]
+    )
+    with pytest.raises(ProviderError, match="502"):
+        await failing.async_fetch(start, start + timedelta(hours=1))
+    with pytest.raises(ProviderError, match="down"):
+        await failing.async_fetch(start, start + timedelta(hours=1))

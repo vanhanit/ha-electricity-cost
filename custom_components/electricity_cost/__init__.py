@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
+from .backfill import async_auto_backfill
 from .config_model import RawItem, build_site_model
 from .const import (
     CONF_AREA,
@@ -22,6 +23,7 @@ from .const import (
     CONF_BATTERY_DISCHARGE,
     CONF_BATTERY_ENERGY,
     CONF_DEVICES,
+    CONF_ENTSOE_TOKEN,
     CONF_GRID_EXPORT,
     CONF_GRID_IMPORT,
     CONF_HISTORY_START,
@@ -56,6 +58,7 @@ class DomainData:
         default_factory=dict
     )
     pending_recalc: dict[str, date] = field(default_factory=dict)
+    settings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 async def async_get_domain_data(hass: HomeAssistant) -> DomainData:
@@ -150,9 +153,11 @@ async def async_setup_entry(
             "%s: price periods changed, recalculating from %s", ledger.site, pending
         )
         await hass.async_add_executor_job(
-            db.delete_from, dt_util.start_of_local_day(pending)
+            db.delete_from,
+            dt_util.start_of_local_day(max(pending, date(1970, 1, 2))),
         )
     shared.snapshots[entry.entry_id] = _snapshot(entry)
+    shared.settings[entry.entry_id] = _settings(entry)
 
     coordinator = SiteCoordinator(hass, entry, ledger, manager)
     entry.runtime_data = coordinator
@@ -169,13 +174,28 @@ async def async_setup_entry(
 
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_create_background_task(
+        hass,
+        async_auto_backfill(hass, coordinator),
+        f"{DOMAIN} backfill {ledger.site}",
+    )
     return True
 
 
+def _settings(entry: ConfigEntry) -> dict[str, Any]:
+    """Return the settings that change how history is priced (not the token)."""
+    conf = {**entry.data, **entry.options}
+    conf.pop(CONF_ENTSOE_TOKEN, None)
+    return conf
+
+
 async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload; recalculate history if price periods changed."""
+    """Reload; recalculate history if price periods or meters changed."""
     shared: DomainData = hass.data[DOMAIN]
     since = changed_from(shared.snapshots.get(entry.entry_id, {}), _snapshot(entry))
+    if shared.settings.get(entry.entry_id, {}) != _settings(entry):
+        # Other meters or devices: everything is priced again.
+        since = date.min
     if since is not None:
         previous = shared.pending_recalc.get(entry.entry_id)
         shared.pending_recalc[entry.entry_id] = (

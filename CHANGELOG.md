@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Old spot prices come from Elering's open API (FI, EE), no key needed.
+  ENTSO-E is used instead when a token is set.
+- A site fills its price history from its history start by itself.
+- Device costs appear on the metered device (Home Assistant 2026.12 way of
+  linking entities to another integration's device).
+- Changing meters or devices prices the history again.
+- Money sensors are rounded to 4 decimals.
+
 ## 0.1.0
 
 First version.
