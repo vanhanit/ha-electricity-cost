@@ -187,6 +187,9 @@ async def test_time_passes_and_new_contract_recalculates(
 
     hass.config_entries.async_add_subentry(site, ConfigSubentry(**supply))
     await hass.async_block_till_done()
+    # The sensors keep the old totals while history is priced again.
+    assert float(state(hass, "cost_today", site).state) > 0
+    await hass.async_block_till_done(wait_background_tasks=True)
     # The new margin reached every interval of the day, not only new ones.
     after = float(state(hass, "cost_today", site).state)
     assert after == pytest.approx(before + 0.01255 * 0.25 * 59, abs=2e-4)
@@ -406,3 +409,66 @@ async def test_day_detail_and_selected_day(
         blocking=True,
     )
     assert state(hass, "day_detail", site).attributes["day"] == "2026-12-14"
+
+
+async def test_recalculation_keeps_totals_and_follows_history_start(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fake_prices: FakeProvider,
+    fake_meters: FakeMeters,
+) -> None:
+    """Sensors never fall to zero while history is priced again."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    freezer.move_to(NOW)
+    data = {
+        "site_name": "Garaget",
+        "area": "FI",
+        "grid_import": fake_meters.grid,
+        "history_start": "2026-12-10",
+    }
+    entry = MockConfigEntry(domain=DOMAIN, data=data)
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.electricity_cost.backfill.EleringProvider",
+        return_value=FakeProvider(),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    await entry.runtime_data.async_refresh()
+    month = float(state(hass, "cost_month", entry).state)
+    assert month > 0
+
+    # A later history start: everything is priced again from scratch.
+    seen: list[float] = []
+    original = entry.runtime_data.ledger.db.replace_range.__func__  # type: ignore[attr-defined]
+
+    def watch(db: Any, *args: Any) -> int:
+        seen.append(db.summary(None, None).imported_kwh)
+        return original(db, *args)
+
+    with patch.object(type(entry.runtime_data.ledger.db), "replace_range", watch):
+        hass.config_entries.async_update_entry(
+            entry, data={**data, "history_start": "2026-12-12"}
+        )
+        await hass.async_block_till_done()
+        # Reloaded, recalculation still running: the old totals are shown.
+        assert float(state(hass, "cost_month", entry).state) == pytest.approx(month)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    await entry.runtime_data.async_refresh()
+    # The ledger was never empty while it was priced again.
+    assert seen
+    assert all(kwh > 0 for kwh in seen)
+    summary = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": entry.entry_id, "start": "2026-12-10", "period": "day"},
+        blocking=True,
+        return_response=True,
+    )
+    assert [row["start"] for row in summary["rows"]] == [
+        "2026-12-12",
+        "2026-12-13",
+        "2026-12-14",
+    ]
+    assert float(state(hass, "cost_month", entry).state) < month
+    assert not hass.data[DOMAIN].pending_recalc

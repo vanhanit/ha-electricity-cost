@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+- Fix: costs and energy of today, the month and the year no longer drop to
+  zero for a few minutes after a price period, meter or device is changed.
+  History is priced again in the background a week at a time, and each week
+  is swapped in one transaction, so the old totals stay visible until the
+  new ones are ready. Statistics are written once when the recalculation is
+  done.
+- A recalculation interrupted by a restart or reload is resumed.
+
 ## 0.3.0
 
 - New sensor *Price now (c/kWh)* with all attributes of the custom Nord

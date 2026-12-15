@@ -84,3 +84,29 @@ def test_hourly_sums_and_delete(db: LedgerDatabase) -> None:
     db.delete_from(START)
     assert db.last_start() is None
     assert db.first_start() is None
+
+
+def test_replace_range(db: LedgerDatabase) -> None:
+    original = records(8)
+    db.write(original)
+    hour = START + timedelta(hours=1)
+    # Only the first two of the four records of the second hour come back.
+    assert db.replace_range(hour, hour + timedelta(hours=1), original[4:6]) == 2
+    assert db.summary(None, None).intervals == 6
+    assert db.last_start() == START + INTERVAL * 5
+    # The first hour is untouched, devices included.
+    assert db.read(START, hour) == original[:4]
+    assert db.summary(hour, None).devices_cost["sensor.a"] == pytest.approx(0.06)
+    assert db.replace_range(START, hour, []) == 0
+    assert db.first_start() == hour
+
+
+def test_replace_range_is_one_transaction(db: LedgerDatabase) -> None:
+    """A failed swap leaves the old records in place."""
+    original = records(4)
+    db.write(original)
+    broken = records(1)
+    object.__setattr__(broken[0], "spot_cost", "not a number")
+    with pytest.raises(ValueError, match="not a number"):
+        db.replace_range(START, START + timedelta(hours=1), broken)
+    assert db.read(START, START + timedelta(hours=1)) == original

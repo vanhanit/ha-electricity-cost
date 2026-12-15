@@ -114,6 +114,27 @@ class LedgerDatabase:
 
     def write(self, records: Iterable[IntervalRecord]) -> int:
         """Insert or replace records; return how many were written."""
+        with self._connect() as conn:
+            return self._write(conn, records)
+
+    def replace_range(
+        self, start: datetime, end: datetime, records: Iterable[IntervalRecord]
+    ) -> int:
+        """Swap the records of ``[start, end)`` for ``records`` in one transaction.
+
+        Readers see either the old records or the new ones, never an empty
+        range, so sensors keep their values while history is priced again.
+        """
+        params = (_key(start), _key(end))
+        with self._connect() as conn:
+            conn.execute("DELETE FROM intervals WHERE start >= ? AND start < ?", params)
+            conn.execute(
+                "DELETE FROM device_costs WHERE start >= ? AND start < ?", params
+            )
+            return self._write(conn, records)
+
+    @staticmethod
+    def _write(conn: sqlite3.Connection, records: Iterable[IntervalRecord]) -> int:
         rows = []
         device_rows: list[tuple[str, str, float]] = []
         for record in records:
@@ -131,20 +152,19 @@ class LedgerDatabase:
         if not rows:
             return 0
         placeholders = ", ".join("?" for _ in _COLUMNS)
-        with self._connect() as conn:
-            conn.executemany(
-                f"INSERT OR REPLACE INTO intervals ({', '.join(_COLUMNS)}) "
-                f"VALUES ({placeholders})",
-                rows,
-            )
-            conn.executemany(
-                "DELETE FROM device_costs WHERE start = ?",
-                [(row[0],) for row in rows],
-            )
-            conn.executemany(
-                "INSERT INTO device_costs (start, device, cost) VALUES (?, ?, ?)",
-                device_rows,
-            )
+        conn.executemany(
+            f"INSERT OR REPLACE INTO intervals ({', '.join(_COLUMNS)}) "
+            f"VALUES ({placeholders})",
+            rows,
+        )
+        conn.executemany(
+            "DELETE FROM device_costs WHERE start = ?",
+            [(row[0],) for row in rows],
+        )
+        conn.executemany(
+            "INSERT INTO device_costs (start, device, cost) VALUES (?, ?, ?)",
+            device_rows,
+        )
         return len(rows)
 
     def read(self, start: datetime, end: datetime) -> list[IntervalRecord]:

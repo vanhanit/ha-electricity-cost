@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -115,9 +116,34 @@ class SiteCoordinator(DataUpdateCoordinator[SiteData]):
             self._catch_up = None
         await self.async_request_refresh()
 
+    @callback
+    def async_schedule_recalculation(
+        self, start: datetime, on_done: Callable[[], None] | None = None
+    ) -> None:
+        """Price the history again from ``start`` in the background.
+
+        The sensors keep the old totals until each week is priced again.
+        """
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_recalculate(start, on_done),
+            f"{DOMAIN} recalculate {self.ledger.site}",
+        )
+
+    async def _async_recalculate(
+        self, start: datetime, on_done: Callable[[], None] | None
+    ) -> None:
+        written = await self.ledger.async_recalculate(start)
+        _LOGGER.info("%s: priced %s intervals again", self.ledger.site, written)
+        if on_done is not None:
+            on_done()
+        await self.async_request_refresh()
+
     async def _async_update_data(self) -> SiteData:
         now = dt_util.utcnow()
-        await self.ledger.async_update(now, max_chunks=1)
+        if not self.ledger.busy:
+            # While history is priced again the old records are still shown.
+            await self.ledger.async_update(now, max_chunks=1)
         if self.ledger.behind and self._catch_up is None:
             self._catch_up = self.config_entry.async_create_background_task(
                 self.hass,

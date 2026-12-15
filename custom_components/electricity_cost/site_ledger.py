@@ -2,9 +2,10 @@
 
 Each run prices the intervals that finished since the last run. It stops at
 the first interval without a spot price, so nothing is priced wrongly; that
-interval is retried when prices arrive. A recalculation deletes the ledger
-from a date and prices everything again, which is how corrected or newly
-added price periods reach the history.
+interval is retried when prices arrive. A recalculation prices the ledger
+again from a date, a week at a time, and swaps each week in one transaction,
+which is how corrected or newly added price periods reach the history while
+the sensors keep showing the old totals until the new ones are ready.
 """
 
 from __future__ import annotations
@@ -152,14 +153,23 @@ class SiteLedger:
     async def _run[R](self, func: Callable[..., R], *args: Any) -> R:
         return await self.hass.async_add_executor_job(func, *args)
 
+    def _origin(self) -> datetime | None:
+        """Return the earliest interval that can be priced."""
+        first_price = self.prices.first(self.area)
+        candidates = [moment for moment in (self.history_start, first_price) if moment]
+        return floor_interval(max(candidates)) if candidates else None
+
+    @property
+    def busy(self) -> bool:
+        """Whether pricing is running (a recalculation can take minutes)."""
+        return self._lock.locked()
+
     async def async_start_point(self) -> datetime | None:
         """Where pricing continues: after the last record, or the history start."""
         last = await self._run(self.db.last_start)
         if last is not None:
             return last + INTERVAL
-        first_price = self.prices.first(self.area)
-        candidates = [moment for moment in (self.history_start, first_price) if moment]
-        return floor_interval(max(candidates)) if candidates else None
+        return self._origin()
 
     async def async_update(
         self, now: datetime | None = None, *, max_chunks: int | None = None
@@ -189,10 +199,42 @@ class SiteLedger:
             return written
 
     async def async_recalculate(self, start: datetime) -> int:
-        """Forget the ledger from ``start`` and price it again."""
+        """Price the ledger again from ``start``; return how many were written.
+
+        Old records stay readable until their week has been priced again.
+        """
         async with self._lock:
-            await self._run(self.db.delete_from, floor_interval(start))
-        return await self.async_update()
+            written = await self._async_reprice(floor_interval(start))
+        return written + await self.async_update()
+
+    async def _async_reprice(self, start: datetime) -> int:
+        first = await self._run(self.db.first_start)
+        last = await self._run(self.db.last_start)
+        if first is None or last is None:
+            return 0
+        # Older days than the ledger holds are priced if prices now reach
+        # them; days before a later history start are dropped.
+        origin = self._origin() or first
+        begin = max(start, origin)
+        publish_from = begin
+        if first < origin <= last and start < origin:
+            await self._run(self.db.replace_range, first, origin, [])
+            publish_from = first
+        end = last + INTERVAL
+        written = 0
+        while begin < end:
+            chunk_end = min(end, begin + CHUNK)
+            count, stopped_at = await self._async_price_range(
+                begin, chunk_end, replace=True
+            )
+            written += count
+            if stopped_at is not None:
+                # Prices are missing from here on: price the rest when they come.
+                await self._run(self.db.delete_from, stopped_at)
+                break
+            begin = chunk_end
+        await self._async_publish_statistics(publish_from)
+        return written
 
     async def async_catch_up(self) -> int:
         """Price everything that is left, a week at a time."""
@@ -203,8 +245,13 @@ class SiteLedger:
         return written
 
     async def _async_price_range(
-        self, start: datetime, end: datetime
+        self, start: datetime, end: datetime, *, replace: bool = False
     ) -> tuple[int, datetime | None]:
+        """Price ``[start, end)``; with ``replace`` its old records are swapped.
+
+        Statistics are published here for new intervals only; a recalculation
+        publishes once when it is done.
+        """
         energy = await async_energy_by_quarter(self.hass, self.meters.all(), start, end)
         battery_levels = await self._async_battery_levels(start, end)
         battery: BatteryState = await self._run(self.db.battery_before, start)
@@ -250,8 +297,13 @@ class SiteLedger:
                     "%s: waiting for the spot price of %s", self.site, stopped_at
                 )
             self.waiting_for_price = stopped_at
-        written = await self._run(self.db.write, records)
-        if written:
+        if replace:
+            written = await self._run(
+                self.db.replace_range, start, stopped_at or end, records
+            )
+        else:
+            written = await self._run(self.db.write, records)
+        if written and not replace:
             await self._async_publish_statistics(
                 datetime.fromisoformat(records[0].start_iso)
             )

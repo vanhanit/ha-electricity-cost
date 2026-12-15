@@ -58,7 +58,7 @@ async def test_cost_sensor_on_source_device(
 
     # Removing the device from the site prices the history again.
     hass.config_entries.async_update_entry(entry, options={"devices": []})
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     summary = await hass.services.async_call(
         DOMAIN,
         "get_summary",

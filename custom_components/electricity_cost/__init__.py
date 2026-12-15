@@ -147,15 +147,8 @@ async def async_setup_entry(
         },
     )
 
-    pending = shared.pending_recalc.pop(entry.entry_id, None)
-    if pending is not None:
-        _LOGGER.info(
-            "%s: price periods changed, recalculating from %s", ledger.site, pending
-        )
-        await hass.async_add_executor_job(
-            db.delete_from,
-            dt_util.start_of_local_day(max(pending, Date(1970, 1, 2))),
-        )
+    # Kept until the recalculation is done, so a reload meanwhile resumes it.
+    pending = shared.pending_recalc.get(entry.entry_id)
     shared.snapshots[entry.entry_id] = _snapshot(entry)
     shared.settings[entry.entry_id] = _settings(entry)
 
@@ -174,6 +167,20 @@ async def async_setup_entry(
 
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if pending is not None:
+        _LOGGER.info(
+            "%s: price periods changed, recalculating from %s", ledger.site, pending
+        )
+
+        @callback
+        def _recalculated() -> None:
+            if shared.pending_recalc.get(entry.entry_id) == pending:
+                del shared.pending_recalc[entry.entry_id]
+
+        coordinator.async_schedule_recalculation(
+            dt_util.start_of_local_day(max(pending, Date(1970, 1, 2))),
+            on_done=_recalculated,
+        )
     entry.async_create_background_task(
         hass,
         async_auto_backfill(hass, coordinator),
