@@ -183,6 +183,41 @@ entities:
   - electricity_cost:hemma_fixed_cost
 ```
 
+## Sunburst card
+
+The integration brings a dashboard card that shows the power used right now
+as rings: each area of a site, the devices in it and the parts of each
+device. It is loaded on every dashboard by itself; there is no resource to
+add.
+
+```yaml
+type: custom:electricity-sunburst-card
+title: Hemma
+source: sensor.hemma_grid_home_effekt   # the site's meter: the whole circle
+areas: [hemma, kok, kontor, vardagsrum] # only devices in these areas
+parents: outside                        # sums outside their parts (default)
+```
+
+| Option | Default | |
+|:--|:--|:--|
+| `source` | – | Power sensor of the whole. What the devices do not explain is shown grey as untracked. Without it, the whole is the sum of the devices. |
+| `areas` | all | Area ids. A device belongs to the area of its top parent. |
+| `exclude` | – | Power sensors to leave out. |
+| `parents` | `outside` | `outside`: areas on the outer ring and the parts inside them, like an onion. `inside`: a classic sunburst with the areas in the middle. |
+| `group_by_area` | `true` | `false` puts the devices on the outer ring directly. |
+| `min_watts` | `1` | Smaller slices are left out. |
+
+The devices come from the energy dashboard settings: every individual
+device that has a power sensor. A device with *Upstream device* set
+(`included_in_stat`) is drawn inside that device. When the upstream device
+measures more than its parts, the difference is shown as "Övrigt i …".
+Point at a slice to see its power and share in the middle; tap it for the
+sensor's details.
+
+To show three phases with their sum, make a sum sensor for both power and
+energy (for example template helpers), add the sum as a device with its
+power sensor, and set the sum as the upstream device of each phase.
+
 ## Actions
 
 All take `config_entry_id` (the site).
@@ -261,6 +296,7 @@ now published.
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements_test.txt
 ruff format --check . && ruff check . && mypy custom_components && pytest
+node --test tests/js/*.test.mjs   # the card
 ```
 
 The code is split in layers:
@@ -273,6 +309,8 @@ The code is split in layers:
 - `site_ledger.py`, `coordinator.py`: the work, run on a schedule.
 - `config_flow.py`, `sensor.py`, `services.py`, `diagnostics.py`: the
   Home Assistant face.
+- `frontend/`: the sunburst card, plain JavaScript without a build step,
+  and the code that serves it.
 
 ## Licence
 

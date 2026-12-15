@@ -18,4 +18,8 @@ jobs:
       - run: ruff format --check .
       - run: ruff check .
       - run: mypy custom_components
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/js/*.test.mjs
       - run: pytest --cov=custom_components.electricity_cost --cov-report=term-missing

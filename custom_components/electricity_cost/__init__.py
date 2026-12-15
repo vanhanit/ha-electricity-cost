@@ -36,6 +36,7 @@ from .const import (
 )
 from .coordinator import SiteCoordinator
 from .domain.ledger import SolarValuation
+from .frontend import async_register_card
 from .ledger_db import LedgerDatabase
 from .services import async_setup_services
 from .site_ledger import SiteLedger, SiteMeters
@@ -72,8 +73,9 @@ async def async_get_domain_data(hass: HomeAssistant) -> DomainData:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions."""
+    """Register the actions and the dashboard card."""
     async_setup_services(hass)
+    await async_register_card(hass)
     return True
 
 

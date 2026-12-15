@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- New dashboard card, `custom:electricity-sunburst-card`: the power used
+  right now as rings per area, device and part, with each sum outside its
+  parts (or inside, as a classic sunburst). The devices and how they nest
+  come from the energy dashboard settings. The integration loads the card
+  on every dashboard by itself.
+
 ## 0.4.0
 
 - Price forecast for the FI area: the price sensors get a `forecast`
