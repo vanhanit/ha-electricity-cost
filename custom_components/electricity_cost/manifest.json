@@ -3,7 +3,8 @@
   "name": "Electricity Cost Tracker",
   "after_dependencies": [
     "frontend",
-    "http"
+    "http",
+    "lovelace"
   ],
   "codeowners": [
     "@vanhanit"
@@ -18,5 +19,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/vanhanit/ha-electricity-cost/issues",
   "requirements": [],
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

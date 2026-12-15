@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import Any
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.loader import async_get_integration
 
 from ..const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 CARD_FILE = "electricity-sunburst-card.js"
 CARD_URL = f"/{DOMAIN}/{CARD_FILE}"
@@ -17,7 +22,13 @@ _REGISTERED = f"{DOMAIN}_card_registered"
 
 
 async def async_register_card(hass: HomeAssistant) -> None:
-    """Serve the card and load it on every dashboard, once per start."""
+    """Serve the card and make every dashboard load it, once per start.
+
+    The card is added as a dashboard resource where resources are kept in
+    storage: dashboards read their resources each time they open, so an
+    open browser or the app picks the card up without a full reload. With
+    resources in YAML the card is added to the page itself instead.
+    """
     if (
         hass.data.get(_REGISTERED)
         or hass.http is None
@@ -31,4 +42,51 @@ async def async_register_card(hass: HomeAssistant) -> None:
     )
     integration = await async_get_integration(hass, DOMAIN)
     # The version busts the browser cache after an update.
-    add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+    url = f"{CARD_URL}?v={integration.version}"
+    if not await _async_set_resource(hass, url):
+        add_extra_js_url(hass, url)
+
+
+async def async_unregister_card(hass: HomeAssistant) -> None:
+    """Remove the dashboard resource when the last site is removed."""
+    if (resources := await _async_resources(hass)) is None:
+        return
+    for item in list(resources.async_items()):
+        if _is_card(item):
+            await resources.async_delete_item(item["id"])
+
+
+def _is_card(item: dict[str, Any]) -> bool:
+    return str(item.get("url", "")).split("?")[0] == CARD_URL
+
+
+async def _async_resources(hass: HomeAssistant) -> Any:
+    """Return the stored dashboard resources, or None in YAML mode."""
+    data = hass.data.get(LOVELACE_DATA)
+    if data is None or data.resource_mode != MODE_STORAGE:
+        return None
+    resources: Any = data.resources
+    if not getattr(resources, "loaded", True):
+        await resources.async_load()
+        resources.loaded = True
+    return resources
+
+
+async def _async_set_resource(hass: HomeAssistant, url: str) -> bool:
+    """Add or update the card's resource; False if resources are not stored."""
+    try:
+        if (resources := await _async_resources(hass)) is None:
+            return False
+        found = [item for item in resources.async_items() if _is_card(item)]
+        if not found:
+            await resources.async_create_item({"res_type": "module", "url": url})
+            return True
+        first, *extra = found
+        if first["url"] != url:
+            await resources.async_update_item(first["id"], {"url": url})
+        for item in extra:
+            await resources.async_delete_item(item["id"])
+    except Exception:  # the card must never stop the setup
+        _LOGGER.warning("Could not add the card as a dashboard resource", exc_info=True)
+        return False
+    return True

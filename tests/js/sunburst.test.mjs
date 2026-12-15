@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 globalThis.HTMLElement = class {};
 globalThis.customElements = { get: () => true, define() {} };
-const { buildTree, layout, watts } = await import("../../custom_components/electricity_cost/frontend/electricity-sunburst-card.js");
+const { buildTree, colorize, layout, sankeyLayout, watts } = await import("../../custom_components/electricity_cost/frontend/electricity-sunburst-card.js");
 
 const texts = { untracked: "Ej mätt", rest: "Övrigt i", total: "Totalt" };
 const st = (v, u = "W") => ({ state: String(v), attributes: { unit_of_measurement: u } });
@@ -70,4 +70,32 @@ test("layout puts parents on the outer ring and spans the full circle", () => {
   assert.equal(phase.ring, 2);
   const inside = layout(root, false).arcs.find((a) => a.node.label === "Fas A");
   assert.equal(inside.ring, 0);
+});
+
+test("every area gets its own colour, kept inside it; untracked has none", () => {
+  const root = colorize(buildTree(hass, prefs, { source: "sensor.meter", areas: ["home", "kitchen"] }, texts));
+  const [home, kitchen, untracked] = root.children;
+  assert.notEqual(home.color, kitchen.color);
+  assert.equal(home.children[0].children[0].color, home.color);
+  assert.equal(home.children[0].children[0].depth, 3);
+  assert.equal(untracked.color, null);
+});
+
+test("the flow stacks each parent's links inside its bar and gives labels room", () => {
+  const root = colorize(buildTree(hass, prefs, { source: "sensor.meter", areas: ["home", "kitchen"] }, texts));
+  const plan = sankeyLayout(root, { width: 400 });
+  const bar = (name) => plan.bars.find((b) => (b.node.label || b.node.name) === name);
+  const rootBar = plan.bars[0];
+  assert.equal(rootBar.node, root);
+  // Columns step to the right with depth.
+  assert.ok(bar("Fas A").x > bar("Uppvärmning").x && bar("Uppvärmning").x > bar("Hemma").x);
+  // Bars follow the power: the heating is about 22 times the fridge.
+  assert.ok(Math.abs(bar("Uppvärmning").h / bar("Kylskåp").h - 22) < 0.01);
+  // Siblings never overlap, even the small ones.
+  const kids = root.children.map((c) => plan.bars.find((b) => b.node === c));
+  for (let i = 1; i < kids.length; i++) assert.ok(kids[i].y >= kids[i - 1].y + kids[i - 1].slot);
+  // The links out of the root start inside its bar.
+  const out = plan.links.filter((l) => l.from === rootBar);
+  assert.ok(out.every((l) => l.y0 >= rootBar.y && l.y0 + l.thickness <= rootBar.y + rootBar.h + 1e-6));
+  assert.ok(plan.height > 0 && plan.width === 400);
 });

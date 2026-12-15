@@ -186,9 +186,11 @@ entities:
 ## Sunburst card
 
 The integration brings a dashboard card that shows the power used right now
-as rings: each area of a site, the devices in it and the parts of each
-device. It is loaded on every dashboard by itself; there is no resource to
-add.
+per area of a site, the devices in it and the parts of each device: as
+rings (sunburst), as a flow from the meter to the parts (sankey), and as a
+list with a share bar per row. Tap a device for its history. The
+integration adds the card as a dashboard resource by itself (or to the
+page, when resources are kept in YAML); there is nothing to add by hand.
 
 ```yaml
 type: custom:electricity-sunburst-card
@@ -196,6 +198,8 @@ title: Hemma
 source: sensor.hemma_grid_home_effekt   # the site's meter: the whole circle
 areas: [hemma, kok, kontor, vardagsrum] # only devices in these areas
 parents: outside                        # sums outside their parts (default)
+chart: sunburst                         # sunburst, sankey or none
+list: true                              # the list below the chart
 ```
 
 | Option | Default | |
@@ -205,6 +209,8 @@ parents: outside                        # sums outside their parts (default)
 | `exclude` | – | Power sensors to leave out. |
 | `parents` | `outside` | `outside`: areas on the outer ring and the parts inside them, like an onion. `inside`: a classic sunburst with the areas in the middle. |
 | `group_by_area` | `true` | `false` puts the devices on the outer ring directly. |
+| `chart` | `sunburst` | `sunburst`, `sankey` (a flow from the whole to the parts) or `none`. |
+| `list` | `true` | A list of areas, devices and parts with power, share and a bar. Tap an area to fold it, a device for its history. |
 | `min_watts` | `1` | Smaller slices are left out. |
 
 The devices come from the energy dashboard settings: every individual

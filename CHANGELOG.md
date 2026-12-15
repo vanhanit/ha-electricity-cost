@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- The card can show a flow (`chart: sankey`) from the meter through areas
+  and devices to their parts.
+- A list of areas, devices and parts with power, share and a bar replaces
+  the legend (`list: true`). Areas fold; tapping a device opens its
+  history.
+- The card is added as a dashboard resource instead of only to the page,
+  so an open app or browser finds it after an update without a full
+  reload. The resource is removed with the last site.
+
 ## 0.5.0
 
 - New dashboard card, `custom:electricity-sunburst-card`: the power used

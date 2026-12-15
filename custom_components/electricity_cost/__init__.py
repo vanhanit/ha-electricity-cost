@@ -36,7 +36,7 @@ from .const import (
 )
 from .coordinator import SiteCoordinator
 from .domain.ledger import SolarValuation
-from .frontend import async_register_card
+from .frontend import async_register_card, async_unregister_card
 from .ledger_db import LedgerDatabase
 from .services import async_setup_services
 from .site_ledger import SiteLedger, SiteMeters
@@ -230,8 +230,14 @@ async def async_unload_entry(
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the site's ledger file."""
+    """Delete the site's ledger file, and the card with the last site."""
     path = Path(hass.config.path(DOMAIN, f"{entry.entry_id}.db"))
+    if not [
+        other
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != entry.entry_id
+    ]:
+        await async_unregister_card(hass)
 
     def _remove() -> None:
         for suffix in ("", "-wal", "-shm"):
