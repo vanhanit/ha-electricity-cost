@@ -149,6 +149,9 @@ class SiteLedger:
         self.waiting_for_price: datetime | None = None
         self.behind = False
         self._lock = asyncio.Lock()
+        self._scanned_until: datetime | None = None
+        """Where pricing has looked: weeks without meter data are not
+        looked at again, so a gap in the readings is stepped over."""
 
     async def _run[R](self, func: Callable[..., R], *args: Any) -> R:
         return await self.hass.async_add_executor_job(func, *args)
@@ -167,9 +170,10 @@ class SiteLedger:
     async def async_start_point(self) -> datetime | None:
         """Where pricing continues: after the last record, or the history start."""
         last = await self._run(self.db.last_start)
-        if last is not None:
-            return last + INTERVAL
-        return self._origin()
+        start = last + INTERVAL if last is not None else self._origin()
+        if start is not None and self._scanned_until is not None:
+            return max(start, self._scanned_until)
+        return start
 
     async def async_update(
         self, now: datetime | None = None, *, max_chunks: int | None = None
@@ -192,9 +196,10 @@ class SiteLedger:
                 written += count
                 chunks += 1
                 if stopped_at is not None:
+                    self._scanned_until = stopped_at
                     start = None
                     break
-                start = chunk_end
+                self._scanned_until = start = chunk_end
             self.behind = start is not None and start < end
             return written
 
@@ -205,6 +210,7 @@ class SiteLedger:
         """
         async with self._lock:
             written = await self._async_reprice(floor_interval(start))
+            self._scanned_until = None
         return written + await self.async_update()
 
     async def _async_reprice(self, start: datetime) -> int:

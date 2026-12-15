@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -472,3 +473,62 @@ async def test_recalculation_keeps_totals_and_follows_history_start(
     ]
     assert float(state(hass, "cost_month", entry).state) < month
     assert not hass.data[DOMAIN].pending_recalc
+
+
+async def test_weeks_without_meter_data_are_stepped_over(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fake_prices: FakeProvider,
+    fake_meters: FakeMeters,
+) -> None:
+    """The meter's readings start weeks after the history start."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    freezer.move_to(NOW)
+    first_reading = NOW.replace(day=10, hour=0, minute=0)
+
+    async def late_meter(
+        hass: HomeAssistant, entity_ids: Any, start: Any, end: Any
+    ) -> dict[str, dict[Any, float]]:
+        readings = await fake_meters(hass, entity_ids, start, end)
+        return {
+            entity_id: {m: v for m, v in quarters.items() if m >= first_reading}
+            for entity_id, quarters in readings.items()
+        }
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "site_name": "Garaget",
+            "area": "FI",
+            "grid_import": fake_meters.grid,
+            "history_start": "2026-11-01",
+        },
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.electricity_cost.site_ledger.async_energy_by_quarter",
+            new=late_meter,
+        ),
+        patch(
+            "custom_components.electricity_cost.backfill.EleringProvider",
+            return_value=FakeProvider(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        # An empty ledger is priced again a week at a time, as after a reload.
+        ledger = entry.runtime_data.ledger
+        await hass.async_add_executor_job(ledger.db.delete_from, NOW.replace(day=1))
+        ledger._scanned_until = None  # a fresh start
+        await asyncio.wait_for(ledger.async_catch_up(), timeout=10)
+    await entry.runtime_data.async_refresh()
+    assert state(hass, "last_interval", entry).state == "2026-12-14T11:30:00+00:00"
+    summary = await hass.services.async_call(
+        DOMAIN,
+        "get_summary",
+        {"config_entry_id": entry.entry_id, "start": "2026-11-01", "period": "month"},
+        blocking=True,
+        return_response=True,
+    )
+    assert [row["start"] for row in summary["rows"]] == ["2026-12-01"]

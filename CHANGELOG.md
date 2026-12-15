@@ -9,6 +9,9 @@
   new ones are ready. Statistics are written once when the recalculation is
   done.
 - A recalculation interrupted by a restart or reload is resumed.
+- Fix: pricing got stuck when a whole week had no meter readings, e.g.
+  when the history start is earlier than the meter's first statistics or a
+  meter was offline for a week. Such weeks are now stepped over.
 
 ## 0.3.0
 
