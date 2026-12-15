@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- The card is again also added to the page itself, with the same URL as
+  its dashboard resource, so it loads at start in the companion app and
+  in every resource mode.
+
 ## 0.6.0
 
 - The card can show a flow (`chart: sankey`) from the meter through areas

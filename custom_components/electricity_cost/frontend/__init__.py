@@ -24,10 +24,12 @@ _REGISTERED = f"{DOMAIN}_card_registered"
 async def async_register_card(hass: HomeAssistant) -> None:
     """Serve the card and make every dashboard load it, once per start.
 
-    The card is added as a dashboard resource where resources are kept in
-    storage: dashboards read their resources each time they open, so an
-    open browser or the app picks the card up without a full reload. With
-    resources in YAML the card is added to the page itself instead.
+    The card is added to the page itself, so every dashboard and the
+    companion app load it at start whatever the resource mode. Where
+    resources are kept in storage it is also kept as a dashboard resource
+    with the same URL: dashboards read their resources each time they open,
+    so an open browser picks an update up without a full reload. The
+    browser loads a module URL once, so the two never run the card twice.
     """
     if (
         hass.data.get(_REGISTERED)
@@ -43,8 +45,8 @@ async def async_register_card(hass: HomeAssistant) -> None:
     integration = await async_get_integration(hass, DOMAIN)
     # The version busts the browser cache after an update.
     url = f"{CARD_URL}?v={integration.version}"
-    if not await _async_set_resource(hass, url):
-        add_extra_js_url(hass, url)
+    add_extra_js_url(hass, url)
+    await _async_set_resource(hass, url)
 
 
 async def async_unregister_card(hass: HomeAssistant) -> None:

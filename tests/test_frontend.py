@@ -72,7 +72,8 @@ async def test_card_added_as_resource_once(
     assert len(ours) == 1
     assert ours[0]["url"].startswith(f"{CARD_URL}?v=")
     assert ours[0]["res_type"] == "module"
-    frontend.add.assert_not_called()
+    # The page loads the same URL, so the browser runs the module once.
+    frontend.add.assert_called_once_with(ours[0]["url"])
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -98,7 +99,7 @@ async def test_old_version_updated_and_duplicates_removed(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_yaml_resources_use_the_page(
+async def test_yaml_resources_still_load_from_the_page(
     hass: HomeAssistant, frontend: MagicMock
 ) -> None:
     _lovelace(hass, None, mode="yaml")
