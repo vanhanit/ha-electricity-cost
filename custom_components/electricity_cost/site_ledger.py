@@ -41,6 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 CHUNK = timedelta(days=7)
 SETTLE = timedelta(minutes=10)
 """How long after an interval ends before its 5-minute statistics exist."""
+RECHECK = timedelta(hours=2)
+"""Recent intervals are priced again on every run: a meter's hourly
+statistics arrive after the hour, and fill gaps in its 5-minute data."""
 
 MONEY = {
     "net_cost": f"{ENERGY_COST} + {FIXED_COST} - export_revenue",
@@ -184,8 +187,9 @@ class SiteLedger:
         then tells whether more is left.
         """
         async with self._lock:
-            start = await self.async_start_point()
             end = floor_interval((now or dt_util.utcnow()) - SETTLE)
+            await self._async_recheck(end)
+            start = await self.async_start_point()
             written = 0
             chunks = 0
             while start is not None and start < end:
@@ -202,6 +206,21 @@ class SiteLedger:
                 self._scanned_until = start = chunk_end
             self.behind = start is not None and start < end
             return written
+
+    async def _async_recheck(self, end: datetime) -> None:
+        """Price the intervals of the last two hours again, if the ledger is current."""
+        last = await self._run(self.db.last_start)
+        window = end - RECHECK
+        if last is None or last < window:
+            return
+        origin = self._origin()
+        if origin is not None:
+            window = max(window, origin)
+        _, stopped_at = await self._async_price_range(
+            window, last + INTERVAL, replace=True
+        )
+        if stopped_at is None:
+            await self._async_publish_statistics(window)
 
     async def async_recalculate(self, start: datetime) -> int:
         """Price the ledger again from ``start``; return how many were written.

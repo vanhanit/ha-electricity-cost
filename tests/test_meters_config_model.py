@@ -28,11 +28,34 @@ def test_combine_prefers_complete_five_minute_data() -> None:
     quarters = combine(five, hourly)
     first = datetime(2026, 12, 14, 10, tzinfo=UTC)
     assert quarters[first] == pytest.approx(0.3)
-    # 10:15 has only two 5-minute rows and the hour has fine data: skipped.
-    assert datetime(2026, 12, 14, 10, 15, tzinfo=UTC) not in quarters
+    # The rest of the hour's 2.0 kWh goes to its incomplete quarters: 10:15
+    # has 5-minute rows, so it gets all of it; the hour total is kept.
+    assert quarters[datetime(2026, 12, 14, 10, 15, tzinfo=UTC)] == pytest.approx(1.7)
+    assert quarters[datetime(2026, 12, 14, 10, 30, tzinfo=UTC)] == 0.0
+    assert sum(v for k, v in quarters.items() if k.hour == 10) == pytest.approx(2.0)
     # 11:00-12:00 only hourly: split in four.
     assert quarters[datetime(2026, 12, 14, 11, 30, tzinfo=UTC)] == 1.0
     assert combine([], [{"start": T0, "change": None}]) == {}
+
+
+def test_combine_keeps_the_reading_after_a_gap() -> None:
+    """The meter was offline; its first reading back holds the whole gap."""
+    five = [{"start": ts(m, 17), "change": c} for m, c in ((40, 2.76),)]
+    five += [{"start": ts(m, 17), "change": 0.12} for m in (45, 50, 55)]
+    hourly = [{"start": ts(0, 17), "change": 3.12}]
+    quarters = combine(five, hourly)
+    assert quarters[datetime(2026, 12, 14, 17, 30, tzinfo=UTC)] == pytest.approx(2.76)
+    assert quarters[datetime(2026, 12, 14, 17, 45, tzinfo=UTC)] == pytest.approx(0.36)
+    assert quarters[datetime(2026, 12, 14, 17, 0, tzinfo=UTC)] == 0.0
+    assert sum(quarters.values()) == pytest.approx(3.12)
+
+
+def test_combine_without_hourly_row_uses_five_minute_rows() -> None:
+    """The current hour has no hourly row yet: partial quarters count."""
+    five = [{"start": ts(m), "change": 0.1} for m in (0, 5, 10, 15)]
+    quarters = combine(five, [])
+    assert quarters[datetime(2026, 12, 14, 10, tzinfo=UTC)] == pytest.approx(0.3)
+    assert quarters[datetime(2026, 12, 14, 10, 15, tzinfo=UTC)] == pytest.approx(0.1)
 
 
 def test_build_site_model_converts_ui_prices() -> None:

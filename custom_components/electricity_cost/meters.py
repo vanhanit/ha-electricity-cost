@@ -1,8 +1,9 @@
 """Energy per 15 minutes from Home Assistant's statistics.
 
-Home Assistant keeps 5-minute statistics for about ten days and hourly
-statistics forever. Recent intervals are built from the 5-minute data;
-older ones from the hourly data, split evenly over the four quarters.
+Home Assistant keeps 5-minute statistics for a while (ten days by default)
+and hourly statistics forever. Intervals are built from the 5-minute data
+where it exists; the hourly data fills gaps and older history, where it is
+split evenly over the four quarters.
 """
 
 from __future__ import annotations
@@ -34,24 +35,37 @@ def _start(row: Mapping[str, Any]) -> datetime:
 def combine(
     five_minute: Iterable[Mapping[str, Any]], hourly: Iterable[Mapping[str, Any]]
 ) -> dict[datetime, float]:
-    """Merge rows into kWh per quarter, preferring complete 5-minute data."""
+    """Merge rows into kWh per quarter.
+
+    A quarter with all three 5-minute rows is taken as it is. Where an hour
+    has gaps, e.g. while a meter was offline, the hour's total is kept: what
+    the complete quarters do not account for goes to the others, in
+    proportion to their 5-minute rows (the reading after a gap holds the
+    energy of the whole gap), or evenly if they have none. Without an hourly
+    row (the current hour) the 5-minute rows are used as they are.
+    """
     fine: dict[datetime, list[float]] = defaultdict(list)
     for row in five_minute:
         if row.get("change") is not None:
             fine[floor_interval(_start(row))].append(max(0.0, float(row["change"])))
-    quarters = {
-        start: sum(values) for start, values in fine.items() if len(values) == 3
-    }
+    partial = {start: sum(values) for start, values in fine.items()}
+    complete = {start for start, values in fine.items() if len(values) == 3}
+    quarters = dict(partial)
     for row in hourly:
         if row.get("change") is None:
             continue
         hour = _start(row)
         starts = [hour + INTERVAL * n for n in range(4)]
-        if any(start in quarters for start in starts):
+        missing = [start for start in starts if start not in complete]
+        if not missing:
             continue
-        share = max(0.0, float(row["change"])) / 4
-        for start in starts:
-            quarters[start] = share
+        known = sum(partial[start] for start in starts if start in complete)
+        rest = max(0.0, float(row["change"]) - known)
+        weights = [partial.get(start, 0.0) for start in missing]
+        total = sum(weights)
+        for start, weight in zip(missing, weights, strict=True):
+            share = weight / total if total > 0 else 1 / len(missing)
+            quarters[start] = rest * share
     return quarters
 
 

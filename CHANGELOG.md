@@ -12,6 +12,14 @@
 - Fix: pricing got stuck when a whole week had no meter readings, e.g.
   when the history start is earlier than the meter's first statistics or a
   meter was offline for a week. Such weeks are now stepped over.
+- Fix: energy measured around a meter outage was lost. When a meter comes
+  back, its first reading holds the energy of the whole gap, but a quarter
+  without all three 5-minute rows was dropped and the hour's total ignored.
+  Every hour now adds up to its hourly statistics; the part the complete
+  quarters do not explain goes to the others, where the 5-minute rows put it.
+- The last two hours are priced again on every run, so they are corrected
+  once the hourly statistics arrive. Run *Recalculate* once to correct older
+  history.
 
 ## 0.3.0
 

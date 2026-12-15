@@ -532,3 +532,29 @@ async def test_weeks_without_meter_data_are_stepped_over(
         return_response=True,
     )
     assert [row["start"] for row in summary["rows"]] == ["2026-12-01"]
+
+
+async def test_recent_intervals_are_checked_again(
+    hass: HomeAssistant, site: MockConfigEntry, fake_meters: FakeMeters
+) -> None:
+    """Late hourly statistics correct the last two hours, not older ones."""
+    before = state(hass, "cost_today", site).attributes["imported_kwh"]
+
+    async def corrected(
+        hass: HomeAssistant, entity_ids: Any, start: Any, end: Any
+    ) -> dict[str, dict[Any, float]]:
+        readings = await fake_meters(hass, entity_ids, start, end)
+        return {
+            entity_id: {m: v * 2 for m, v in quarters.items()}
+            for entity_id, quarters in readings.items()
+        }
+
+    with patch(
+        "custom_components.electricity_cost.site_ledger.async_energy_by_quarter",
+        new=corrected,
+    ):
+        await site.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    after = state(hass, "cost_today", site).attributes["imported_kwh"]
+    # The last two hours (8 quarters, 11:30 included) doubled, 0.25 kWh more each.
+    assert after == pytest.approx(before + 8 * 0.25)
