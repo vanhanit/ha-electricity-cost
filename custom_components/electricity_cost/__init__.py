@@ -157,6 +157,7 @@ async def async_setup_entry(
 
     if not manager.has_listeners:
         await manager.async_refresh()
+        manager.async_start_forecast()
 
     @callback
     def _prices_changed() -> None:

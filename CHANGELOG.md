@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Price forecast for the FI area: the price sensors get a `forecast`
+  attribute with predicted prices for about a week after the published
+  ones, priced with the site's own margin, transfer, tax and VAT. The
+  prediction comes from the open Nordpool Predict FI model and is fetched
+  every three hours. `get_prices` returns it with `forecast: true`.
+  Diagnostics show how far the prediction was off on published hours.
+
 ## 0.3.1
 
 - Fix: costs and energy of today, the month and the year no longer drop to

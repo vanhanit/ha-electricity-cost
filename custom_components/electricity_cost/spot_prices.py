@@ -15,19 +15,27 @@ from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import SPOT_STORAGE_KEY, STORAGE_VERSION
+from .domain.forecast import ForecastPrice, future_forecast, overlap_error
 from .domain.intervals import INTERVAL, floor_interval, local_day_bounds
 from .domain.price_stats import day_stats
 from .providers.base import PricePoint, PriceProvider, ProviderError, is_complete_day
+from .providers.forecast import NordpoolPredictFiProvider
 from .providers.nordpool import NordPoolProvider
 from .providers.schedule import next_fetch
 
 _LOGGER = logging.getLogger(__name__)
 SAVE_DELAY = 10
+# The prediction is published several times a day.
+FORECAST_REFRESH = timedelta(hours=3)
+FORECAST_AREAS = frozenset({"FI"})
 
 
 class SpotPriceStore:
@@ -79,6 +87,11 @@ class SpotPriceStore:
             if start <= moment < end
         ]
 
+    def last_end(self, area: str) -> datetime | None:
+        """End of the newest known price."""
+        prices = self._areas.get(area)
+        return max(prices) + INTERVAL if prices else None
+
     def first(self, area: str) -> datetime | None:
         """Start of the oldest known price."""
         prices = self._areas.get(area)
@@ -106,13 +119,23 @@ class SpotPriceManager:
         area: str,
         provider: PriceProvider | None = None,
     ) -> None:
-        """Use Nord Pool unless another provider is given (tests)."""
+        """Use Nord Pool unless another provider is given (tests).
+
+        Areas with a price prediction (FI) also get predicted prices for
+        the days after the published ones.
+        """
         self.hass = hass
         self.store = store
         self.area = area
-        self.provider: PriceProvider = provider or NordPoolProvider(
-            async_get_clientsession(hass), area
+        session = async_get_clientsession(hass)
+        self.provider: PriceProvider = provider or NordPoolProvider(session, area)
+        self.forecaster: NordpoolPredictFiProvider | None = (
+            NordpoolPredictFiProvider(session) if area in FORECAST_AREAS else None
         )
+        self._predicted: list[PricePoint] = []
+        self.forecast_error: str | None = None
+        self.forecast_updated: datetime | None = None
+        self._unsub_forecast: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
         self.fill_lock = asyncio.Lock()
         self._unsub_timer: CALLBACK_TYPE | None = None
@@ -210,12 +233,75 @@ class SpotPriceManager:
             self.hass, _fire, when.astimezone(UTC)
         )
 
+    async def async_refresh_forecast(self, now: datetime | None = None) -> None:
+        """Fetch the newest price prediction, if the area has one."""
+        if self.forecaster is None:
+            return
+        try:
+            predicted = await self.forecaster.async_fetch_forecast()
+        except ProviderError as err:
+            if self.forecast_error != str(err):
+                _LOGGER.warning("Could not fetch the %s forecast: %s", self.area, err)
+            self.forecast_error = str(err)
+            return
+        self.forecast_error = None
+        self.forecast_updated = now or dt_util.utcnow()
+        if predicted != self._predicted:
+            self._predicted = predicted
+            self._notify()
+
+    @callback
+    def async_start_forecast(self) -> None:
+        """Fetch the prediction now and every few hours."""
+        if self.forecaster is None or self._unsub_forecast is not None:
+            return
+
+        async def _fire(now: datetime) -> None:
+            await self.async_refresh_forecast(now)
+
+        self._unsub_forecast = async_track_time_interval(
+            self.hass, _fire, FORECAST_REFRESH
+        )
+        self.hass.async_create_background_task(
+            self.async_refresh_forecast(), f"electricity_cost forecast {self.area}"
+        )
+
+    def forecast(self, now: datetime | None = None) -> list[ForecastPrice]:
+        """Predicted prices from where the published ones end."""
+        if self.forecaster is None:
+            return []
+        return future_forecast(
+            self._predicted,
+            self.forecaster.resolution,
+            self.store.last_end(self.area),
+            now or dt_util.utcnow(),
+        )
+
+    def forecast_quality(self) -> dict[str, Any]:
+        """How far the prediction was off where prices are now published."""
+        if self.forecaster is None or not self._predicted:
+            return {"hours_compared": 0, "mean_abs_error": None}
+        start = self._predicted[0].start
+        end = self._predicted[-1].start + self.forecaster.resolution
+        hours, error = overlap_error(
+            self._predicted,
+            self.forecaster.resolution,
+            self.store.range(self.area, start, end),
+        )
+        return {
+            "hours_compared": hours,
+            "mean_abs_error": None if error is None else round(error, 5),
+        }
+
     @callback
     def async_stop(self) -> None:
-        """Cancel the planned fetch."""
+        """Cancel the planned fetches."""
         if self._unsub_timer:
             self._unsub_timer()
             self._unsub_timer = None
+        if self._unsub_forecast:
+            self._unsub_forecast()
+            self._unsub_forecast = None
 
     @callback
     def _notify(self) -> None:
@@ -271,6 +357,18 @@ class SpotPriceManager:
             now,
             digits,
         )
+        forecast = [
+            {
+                "start": dt_util.as_local(f.start)
+                if datetimes
+                else dt_util.as_local(f.start).isoformat(),
+                "end": dt_util.as_local(f.end)
+                if datetimes
+                else dt_util.as_local(f.end).isoformat(),
+                "value": round(vat_and_fees(f.start, f.eur_per_kwh) * scale, digits),
+            }
+            for f in self.forecast()
+        ]
         return {
             **stats,
             "raw_today": raw_today,
@@ -278,4 +376,6 @@ class SpotPriceManager:
             "today": [item["value"] for item in raw_today],
             "tomorrow": [item["value"] for item in raw_tomorrow],
             "tomorrow_valid": self.has_day(tomorrow),
+            "forecast": forecast,
+            "forecast_source": self.forecaster.name if self.forecaster else None,
         }

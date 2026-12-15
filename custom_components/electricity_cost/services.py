@@ -34,6 +34,7 @@ ATTR_ENTRY = "config_entry_id"
 ATTR_START = "start"
 ATTR_END = "end"
 ATTR_PERIOD = "period"
+ATTR_FORECAST = "forecast"
 PERIODS = ["quarter", "hour", *[p.value for p in Period]]
 MAX_FINE_DAYS = 62
 
@@ -48,7 +49,12 @@ SUMMARY_SCHEMA = vol.Schema(
     }
 )
 PRICES_SCHEMA = vol.Schema(
-    {**_ENTRY, vol.Required(ATTR_START): cv.date, vol.Optional(ATTR_END): cv.date}
+    {
+        **_ENTRY,
+        vol.Required(ATTR_START): cv.date,
+        vol.Optional(ATTR_END): cv.date,
+        vol.Optional(ATTR_FORECAST, default=False): cv.boolean,
+    }
 )
 
 
@@ -198,7 +204,7 @@ async def _async_get_prices(hass: HomeAssistant, call: ServiceCall) -> ServiceRe
     points = coordinator.prices.store.range(
         coordinator.prices.area, _local_start(start), _local_start(end)
     )
-    return {
+    response: dict[str, Any] = {
         "area": coordinator.prices.area,
         "prices": [
             {
@@ -210,6 +216,22 @@ async def _async_get_prices(hass: HomeAssistant, call: ServiceCall) -> ServiceRe
             for p in points
         ],
     }
+    if call.data[ATTR_FORECAST]:
+        response["forecast_source"] = (
+            coordinator.prices.forecaster.name
+            if coordinator.prices.forecaster
+            else None
+        )
+        response["forecast"] = [
+            {
+                "start": dt_util.as_local(f.start).isoformat(),
+                "end": dt_util.as_local(f.end).isoformat(),
+                "spot": round(f.eur_per_kwh, 5),
+                "buy": round(model.buy_price(f.start, f.eur_per_kwh).total_incl_vat, 5),
+            }
+            for f in coordinator.prices.forecast()
+        ]
+    return response
 
 
 async def _async_backfill(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:

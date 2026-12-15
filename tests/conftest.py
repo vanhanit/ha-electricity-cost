@@ -42,12 +42,38 @@ class FakeProvider:
         return points
 
 
+class FakeForecaster:
+    """Predicts 8 c/kWh excl. VAT for every hour of 14-17 Dec 2026 (UTC)."""
+
+    name = "fake forecast"
+    resolution = timedelta(hours=1)
+
+    def __init__(self, *_: Any, **__: Any) -> None:
+        self.calls = 0
+
+    async def async_fetch_forecast(self) -> list[PricePoint]:
+        self.calls += 1
+        start = datetime(2026, 12, 14, tzinfo=UTC)
+        return [PricePoint(start + timedelta(hours=n), 0.08) for n in range(96)]
+
+
 @pytest.fixture
-def fake_prices() -> Generator[FakeProvider]:
+def fake_forecaster() -> FakeForecaster:
+    return FakeForecaster()
+
+
+@pytest.fixture
+def fake_prices(fake_forecaster: FakeForecaster) -> Generator[FakeProvider]:
     provider = FakeProvider()
-    with patch(
-        "custom_components.electricity_cost.spot_prices.NordPoolProvider",
-        return_value=provider,
+    with (
+        patch(
+            "custom_components.electricity_cost.spot_prices.NordPoolProvider",
+            return_value=provider,
+        ),
+        patch(
+            "custom_components.electricity_cost.spot_prices.NordpoolPredictFiProvider",
+            return_value=fake_forecaster,
+        ),
     ):
         yield provider
 

@@ -487,6 +487,10 @@
         "end": {
           "name": "Till",
           "description": "Dagen efter den sista dagen. Standard: i morgon."
+        },
+        "forecast": {
+          "name": "Prognos",
+          "description": "Ta också med förutsagda priser efter de publicerade (bara FI)."
         }
       }
     },

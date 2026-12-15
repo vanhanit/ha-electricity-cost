@@ -40,5 +40,10 @@ async def async_get_config_entry_diagnostics(
             "last_error": prices.last_error,
             "last_success": str(prices.last_success),
             "next_fetch": str(prices.next_fetch),
+            "forecast_source": prices.forecaster.name if prices.forecaster else None,
+            "forecast_updated": str(prices.forecast_updated),
+            "forecast_error": prices.forecast_error,
+            "forecast_hours": len(prices.forecast()),
+            "forecast_quality": prices.forecast_quality(),
         },
     }

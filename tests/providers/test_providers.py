@@ -22,6 +22,10 @@ from custom_components.electricity_cost.providers.entsoe import (
     EntsoeProvider,
     parse_document,
 )
+from custom_components.electricity_cost.providers.forecast import (
+    NordpoolPredictFiProvider,
+    parse_prediction,
+)
 from custom_components.electricity_cost.providers.nordpool import (
     NordPoolProvider,
     cet_days,
@@ -42,7 +46,7 @@ class FakeResponse:
         self.status = status
         self._body = body
 
-    async def json(self) -> Any:
+    async def json(self, **_: Any) -> Any:
         return self._body
 
     async def text(self) -> str:
@@ -57,8 +61,8 @@ class FakeSession:
         self.calls: list[dict[str, str]] = []
 
     @asynccontextmanager
-    async def get(self, url: str, params: dict[str, str], **_: Any):  # type: ignore[no-untyped-def]
-        self.calls.append(params)
+    async def get(self, url: str, params: dict[str, str] | None = None, **_: Any):  # type: ignore[no-untyped-def]
+        self.calls.append(params or {})
         answer = next(self._answers)
         if isinstance(answer, Exception):
             raise answer
@@ -272,3 +276,39 @@ async def test_elering_fetch_and_errors() -> None:
         await failing.async_fetch(start, start + timedelta(hours=1))
     with pytest.raises(ProviderError, match="down"):
         await failing.async_fetch(start, start + timedelta(hours=1))
+
+
+# --- forecast -----------------------------------------------------------
+
+
+def test_parse_prediction_takes_off_vat() -> None:
+    points = parse_prediction(load("prediction_2026-12-15.json"))
+    assert len(points) == 6
+    assert points[0].start == datetime(2026, 12, 13, 22, tzinfo=UTC)
+    # 16.656 c/kWh incl. 25.5 % VAT -> 0.13272 EUR/kWh excl. VAT
+    assert points[0].eur_per_kwh == pytest.approx(0.1665563 / 1.255, abs=1e-6)
+    assert [p.start for p in points] == sorted(p.start for p in points)
+
+
+def test_parse_prediction_skips_part_hours_and_refuses_junk() -> None:
+    hour = datetime(2026, 12, 15, tzinfo=UTC).timestamp() * 1000
+    points = parse_prediction([[hour, 10.0], [hour + 60_000, 11.0]])
+    assert len(points) == 1
+    with pytest.raises(ProviderError):
+        parse_prediction({"not": "a list"})
+    with pytest.raises(ProviderError):
+        parse_prediction([[hour]])
+    with pytest.raises(ProviderError):
+        parse_prediction([["soon", 1.0]])
+
+
+async def test_prediction_provider_fetches_and_reports_errors() -> None:
+    body = load("prediction_2026-12-15.json")
+    session = FakeSession([FakeResponse(200, body), FakeResponse(503, None)])
+    provider = NordpoolPredictFiProvider(session)  # type: ignore[arg-type]
+    assert len(await provider.async_fetch_forecast()) == 6
+    with pytest.raises(ProviderError, match="503"):
+        await provider.async_fetch_forecast()
+    failing = FakeSession([aiohttp.ClientError("down")])
+    with pytest.raises(ProviderError, match="down"):
+        await NordpoolPredictFiProvider(failing).async_fetch_forecast()  # type: ignore[arg-type]

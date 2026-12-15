@@ -45,6 +45,10 @@ get_prices:
     end:
       selector:
         date:
+    forecast:
+      default: false
+      selector:
+        boolean:
 
 backfill_prices:
   fields:

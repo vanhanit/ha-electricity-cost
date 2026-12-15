@@ -29,8 +29,9 @@ from .domain.tariffs import incl_vat
 EUR = "EUR"
 EUR_KWH = "EUR/kWh"
 CENTS_KWH = "c/kWh"
-# Price lists of today and tomorrow: shown, but too big for the database.
-PRICE_LISTS = frozenset({"raw_today", "raw_tomorrow", "today", "tomorrow"})
+# Price lists of today, tomorrow and the forecast: shown, but too big for the
+# database.
+PRICE_LISTS = frozenset({"raw_today", "raw_tomorrow", "today", "tomorrow", "forecast"})
 PARALLEL_UPDATES = 0
 
 

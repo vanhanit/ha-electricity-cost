@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -558,3 +558,44 @@ async def test_recent_intervals_are_checked_again(
     after = state(hass, "cost_today", site).attributes["imported_kwh"]
     # The last two hours (8 quarters, 11:30 included) doubled, 0.25 kWh more each.
     assert after == pytest.approx(before + 8 * 0.25)
+
+
+async def test_price_forecast_continues_after_published_prices(
+    hass: HomeAssistant, site: MockConfigEntry, fake_forecaster: Any
+) -> None:
+    await hass.async_block_till_done()
+    assert fake_forecaster.calls == 1
+    cents = state(hass, "buy_price_cents", site)
+    forecast = cents.attributes["forecast"]
+    assert cents.attributes["forecast_source"] == "fake forecast"
+    # Prices are published until the end of 15 Dec in Helsinki.
+    assert forecast[0]["start"].isoformat() == "2026-12-16T00:00:00+02:00"
+    assert forecast[-1]["end"].isoformat() == "2026-12-18T02:00:00+02:00"
+    assert len(forecast) == 50
+    # The same fees and VAT as the published prices: 8 c spot.
+    buy = site.runtime_data.ledger.model.prices.buy_price(
+        datetime(2026, 12, 16, tzinfo=UTC), 0.08
+    )
+    assert forecast[0]["value"] == pytest.approx(buy.total_incl_vat * 100, abs=1e-3)
+    spot = state(hass, "spot_price", site)
+    assert spot.attributes["forecast"][0]["value"] == pytest.approx(0.08)
+
+    prices = await hass.services.async_call(
+        DOMAIN,
+        "get_prices",
+        {"config_entry_id": site.entry_id, "start": "2026-12-14", "forecast": True},
+        blocking=True,
+        return_response=True,
+    )
+    assert prices["forecast_source"] == "fake forecast"
+    assert len(prices["forecast"]) == 50
+    assert prices["forecast"][0]["spot"] == pytest.approx(0.08)
+    assert prices["forecast"][0]["buy"] == pytest.approx(buy.total_incl_vat, abs=1e-5)
+    plain = await hass.services.async_call(
+        DOMAIN,
+        "get_prices",
+        {"config_entry_id": site.entry_id, "start": "2026-12-14"},
+        blocking=True,
+        return_response=True,
+    )
+    assert "forecast" not in plain

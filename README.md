@@ -24,6 +24,11 @@ are filled in for you) but works for the Swedish areas and Estonia too.
   grid operator, with no key needed; a site fills its history from its
   start date by itself. For other areas, or if you prefer, a free ENTSO-E
   token works too.
+- **Price forecast (FI).** After the published prices, the price sensors
+  carry predicted prices for about a week, from the open Nordpool Predict FI
+  model, with your own margin, transfer, tax and VAT added. Heating and
+  charging can be planned days ahead without a separate forecast
+  integration.
 - **Several sites.** Each site (a house, a garage, a summer cottage) has its
   own meter, contracts and figures.
 - **Cost per device.** Pick the devices that have their own energy meter;
@@ -128,6 +133,11 @@ To move over: remove the Nord Pool integration's entries, then rename
 `sensor.nordpool`). Templates, automations and cards that read it keep
 working, now with your real price: spot, margin, transfer and tax incl. VAT.
 
+The price sensors also have `forecast`: predicted prices for the hours
+after the last published one, in the same `start`/`end`/`value` form and
+with the same fees and VAT as `raw_today`, plus `forecast_source`. Only the
+FI area has a forecast; elsewhere the list is empty.
+
 The lists of prices are not stored in the recorder database (they are
 large and change once a day).
 
@@ -180,7 +190,7 @@ All take `config_entry_id` (the site).
 | Action | What it does |
 |---|---|
 | `electricity_cost.get_summary` | Rows per `quarter`, `hour`, `day`, `week`, `month` or `year` between `start` and `end`, with every cost part, energy, average prices and device costs, plus a total. 15-minute and hourly rows: at most 62 days per call. |
-| `electricity_cost.get_prices` | Spot, buy and sell price per 15 minutes. |
+| `electricity_cost.get_prices` | Spot, buy and sell price per 15 minutes; with `forecast: true` also the predicted hours (FI). |
 | `electricity_cost.recalculate` | Prices the ledger again from `start`. Price period changes do this by themselves. |
 | `electricity_cost.backfill_prices` | Fetches missing spot prices (Elering, or ENTSO-E when a token is set) and prices the history they make possible. Returns days still missing. |
 
@@ -224,6 +234,19 @@ meter data (meter offline) are skipped.
   open, no key, Nord Pool day-ahead prices back to at least 2018.
 - **ENTSO-E** (optional, all areas): needs a free token, see below.
 
+## Price forecast
+
+For the FI area the integration reads the prediction of
+[Nordpool Predict FI](https://github.com/vividfog/nordpool-predict-fi)
+(MIT), an open machine learning model that predicts the Finnish day-ahead
+price from wind, weather, nuclear and transmission forecasts about a week
+ahead. It is fetched every three hours from
+`https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/main/deploy/prediction.json`.
+The model gives c/kWh incl. 25.5 % VAT; the VAT is taken off so it can be
+priced like a real spot price. A prediction never replaces a published
+price. Diagnostics show how far the prediction was off on hours that are
+now published.
+
 ## ENTSO-E token
 
 1. Register at [transparency.entsoe.eu](https://transparency.entsoe.eu/).
@@ -245,7 +268,7 @@ The code is split in layers:
 - `domain/`: plain Python, no Home Assistant: intervals, dated periods,
   tariffs, energy flows, battery, ledger, summaries, payback. Fully unit
   tested.
-- `providers/`: Nord Pool, Elering and ENTSO-E clients and the fetch schedule.
+- `providers/`: Nord Pool, Elering, ENTSO-E and price forecast clients and the fetch schedule.
 - `ledger_db.py`, `spot_prices.py`, `meters.py`: storage and data access.
 - `site_ledger.py`, `coordinator.py`: the work, run on a schedule.
 - `config_flow.py`, `sensor.py`, `services.py`, `diagnostics.py`: the

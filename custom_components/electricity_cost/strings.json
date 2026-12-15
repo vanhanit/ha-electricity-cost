@@ -487,6 +487,10 @@
         "end": {
           "name": "To",
           "description": "Day after the last day. Default: tomorrow."
+        },
+        "forecast": {
+          "name": "Forecast",
+          "description": "Also return predicted prices after the published ones (FI only)."
         }
       }
     },
