@@ -212,7 +212,7 @@ list: true                              # the list below the chart
 | `exclude` | – | Power sensors to leave out. |
 | `parents` | `outside` | `outside`: areas on the outer ring and the parts inside them, like an onion. `inside`: a classic sunburst with the areas in the middle. |
 | `group_by_area` | `true` | `false` puts the devices on the outer ring directly. |
-| `chart` | `sunburst` | `sunburst`, `sankey` (a flow from the whole to the parts) or `none`. |
+| `chart` | `sunburst` | `sunburst`, `sankey` (a flow from the whole to the parts), `both` (side by side on a wide card) or `none`. |
 | `list` | `true` | A list of areas, devices and parts with power, share and a bar. Tap an area to fold it, a device for its history. |
 | `min_watts` | `1` | Smaller slices are left out. |
 
@@ -226,6 +226,37 @@ sensor's details.
 To show three phases with their sum, make a sum sensor for both power and
 energy (for example template helpers), add the sum as a device with its
 power sensor, and set the sum as the upstream device of each phase.
+
+### Energy and cost of a period
+
+With `mode: energy` the card shows a day, week, month or year instead of
+the power now: tabs pick the period and the arrows step back in time.
+
+```yaml
+type: custom:electricity-sunburst-card
+mode: energy
+site: sensor.el_hemma_kostnad_idag      # any entity of the site
+areas: [hemma, kok, kontor, vardagsrum]
+period: month                           # the tab that opens first
+chart: both
+```
+
+- Tiles with the energy, what it cost (with the fixed fees), the average
+  price with everything included and your average spot price.
+- The rings, flow and list in kWh with the cost of each area, device and
+  part. The cost per device comes from the ledger, the energy from the
+  statistics of the device's energy sensor. The whole is the site's
+  consumption; what the devices do not explain is untracked.
+- *Your spot against the average*: your consumption-weighted spot price
+  against the plain average spot price of the same hours, per hour, day
+  or month of the period, as bars. Green below the average, red above.
+  The table under it compares today, this week, this month and this year,
+  so you can see whether moving consumption to cheap hours pays off.
+
+Prices of the comparison are spot prices without VAT. `compare: false`
+hides the table. Devices are the energy dashboard's individual devices
+with an energy sensor (`stat_consumption`); `exclude` takes energy
+sensors in this mode. The card asks for new numbers every five minutes.
 
 ## Actions
 

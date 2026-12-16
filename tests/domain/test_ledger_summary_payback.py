@@ -12,6 +12,7 @@ from custom_components.electricity_cost.domain.ledger import (
 from custom_components.electricity_cost.domain.payback import Investment, payback
 from custom_components.electricity_cost.domain.summary import (
     Period,
+    Summary,
     period_start,
     summarize,
 )
@@ -107,6 +108,7 @@ def test_summarize_by_local_month(model: PriceModel) -> None:
     assert month.start == date(2026, 12, 1)
     assert month.imported_kwh == pytest.approx(3.0)
     assert month.avg_spot == pytest.approx((0.1 + 0.1 * 13 / 12 + 0.1) / 3)
+    assert month.market_spot == pytest.approx((0.1 + 0.1 * 13 / 12 + 0.1) / 3)
     assert month.avg_price == pytest.approx((month.energy_cost + month.fixed_cost) / 3)
     assert month.devices_cost["fridge"] > 0
     days = summarize(records, Period.DAY, HEL)
@@ -134,3 +136,24 @@ def test_payback() -> None:
     assert result.days_left == round(9000 / (1000 / 366))
     assert payback([], 0, date(2028, 1, 1)).days_left is None
     assert payback(items, 20000, date(2028, 1, 1)).days_left == 0
+
+
+def test_consumption_weighted_spot_against_the_market() -> None:
+    """Use in the cheap hour only: below the plain average of the period."""
+    model = PriceModel(tz=HEL)
+    battery = BatteryState()
+    summary = Summary()
+    for hour, spot, used in ((2, 0.10, 1.0), (18, 0.30, 0.0)):
+        record, battery = price_interval(
+            IntervalInput(
+                interval_at(hour),
+                spot_eur_per_kwh=spot,
+                meters=Meters(grid_import=used),
+            ),
+            model,
+            battery,
+        )
+        summary.add(record)
+    assert summary.avg_spot == pytest.approx(0.10)
+    assert summary.market_spot == pytest.approx(0.20)
+    assert Summary().market_spot is None

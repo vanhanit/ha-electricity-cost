@@ -63,6 +63,8 @@ def test_summary_and_battery(db: LedgerDatabase) -> None:
     assert summary.intervals == 8
     assert summary.imported_kwh == pytest.approx(8.0)
     assert summary.spot_cost == pytest.approx(0.8)
+    assert summary.market_spot == pytest.approx(summary.spot_sum / 8)
+    assert summary.market_spot is not None
     assert summary.devices_cost["sensor.a"] == pytest.approx(8 * 0.3 * 0.1)
     assert db.summary(START + timedelta(hours=1), None).intervals == 4
     battery = db.battery_before(START + timedelta(hours=1))

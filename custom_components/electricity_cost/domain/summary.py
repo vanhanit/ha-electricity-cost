@@ -57,6 +57,8 @@ class Summary:
     export_revenue: float = 0.0
     savings: float = 0.0
     spot_kwh_weighted: float = 0.0
+    spot_sum: float = 0.0
+    """Sum of the spot price of every interval, for the plain average."""
     devices_cost: dict[str, float] = field(default_factory=dict)
     untracked_cost: float = 0.0
 
@@ -79,6 +81,7 @@ class Summary:
         self.export_revenue += record.export_revenue
         self.savings += record.savings
         self.spot_kwh_weighted += record.spot_excl_vat * record.meters.grid_import
+        self.spot_sum += record.spot_excl_vat
         for device, cost in record.devices_cost.items():
             self.devices_cost[device] = self.devices_cost.get(device, 0.0) + cost
         self.untracked_cost += record.untracked_cost
@@ -113,6 +116,17 @@ class Summary:
         if self.imported_kwh <= 0:
             return None
         return self.spot_kwh_weighted / self.imported_kwh
+
+    @property
+    def market_spot(self) -> float | None:
+        """Plain average spot price excl. VAT over the intervals.
+
+        Compared with ``avg_spot`` it shows whether the consumption fell on
+        cheaper or dearer hours than the period as a whole.
+        """
+        if self.intervals <= 0:
+            return None
+        return self.spot_sum / self.intervals
 
 
 def summarize(

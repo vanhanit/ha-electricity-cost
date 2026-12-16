@@ -122,6 +122,9 @@ async def test_summary_and_prices_actions(
     assert result["site"] == "Hemma"
     assert len(result["rows"]) == 14
     assert result["total"]["imported_kwh"] == pytest.approx(13.75)
+    total = result["total"]
+    assert total["market_spot_price"] is not None
+    assert total["average_spot_price"] is not None
 
     month = await hass.services.async_call(
         DOMAIN,

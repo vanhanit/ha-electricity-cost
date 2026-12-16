@@ -18,7 +18,7 @@
  *   list: true                              # the list of areas and devices
  */
 
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 const UNTRACKED = "__untracked__";
 const REST = "__rest__";
 const PALETTE = [
@@ -26,8 +26,22 @@ const PALETTE = [
   "#3949ab", "#8e24aa", "#d81b60", "#6d4c41", "#7cb342", "#00acc1",
 ];
 const TEXTS = {
-  sv: { untracked: "Ej mätt", rest: "Övrigt i", total: "Totalt", noData: "Inga enheter med effektsensor hittades.", loading: "Läser energiinställningarna…" },
-  en: { untracked: "Untracked", rest: "Other in", total: "Total", noData: "No devices with a power sensor found.", loading: "Reading the energy settings…" },
+  sv: {
+    untracked: "Ej mätt", rest: "Övrigt i", total: "Totalt", noData: "Inga enheter med effektsensor hittades.", loading: "Läser energiinställningarna…",
+    periods: { day: "Dag", week: "Vecka", month: "Månad", year: "År" },
+    current: { day: "Idag", week: "Veckan", month: "Månaden", year: "Året" },
+    week: "v.", energy: "Energi", cost: "Kostnad", fees: "varav fasta avgifter", avgPrice: "Snittpris", allIn: "allt inräknat",
+    spot: "Spotpris exkl. moms", yours: "Din förbrukning", market: "Periodens snitt", below: "under snittet", above: "över snittet",
+    history: "Din spot mot snittet", compare: "Jämfört med snittet", noEnergy: "Ingen förbrukning för perioden.",
+  },
+  en: {
+    untracked: "Untracked", rest: "Other in", total: "Total", noData: "No devices with a power sensor found.", loading: "Reading the energy settings…",
+    periods: { day: "Day", week: "Week", month: "Month", year: "Year" },
+    current: { day: "Today", week: "This week", month: "This month", year: "This year" },
+    week: "w.", energy: "Energy", cost: "Cost", fees: "of which fixed fees", avgPrice: "Average price", allIn: "everything included",
+    spot: "Spot price excl. VAT", yours: "Your consumption", market: "Period average", below: "below average", above: "above average",
+    history: "Your spot against the average", compare: "Compared with the average", noEnergy: "No consumption in the period.",
+  },
 };
 
 /** Watts from a state object, or null when it has no number. */
@@ -58,13 +72,44 @@ export function areaOf(hass, entityId) {
  * larger than its children keeps the difference as a REST child, and the
  * root's difference is the UNTRACKED child.
  */
-export function buildTree(hass, prefs, config, texts) {
-  const devices = (prefs.device_consumption || []).filter((d) => d.stat_rate);
+export function liveMeasure(hass, config) {
+  return {
+    key: "stat_rate",
+    value: (d) => watts(hass.states[d.stat_rate]),
+    source: config.source ? watts(hass.states[config.source]) : null,
+    sourceEntity: config.source || null,
+    floor: 1,
+  };
+}
+
+/**
+ * Energy and cost of a period instead of live power.
+ *
+ * ``kwh`` and ``costs`` are keyed by the devices' energy sensors; ``total``
+ * is the site's summary from the integration's get_summary action.
+ */
+export function energyMeasure(kwh, costs, total, sourceEntity) {
+  return {
+    key: "stat_consumption",
+    value: (d) => (kwh[d.stat_consumption] == null ? null : kwh[d.stat_consumption]),
+    cost: (d) => (costs[d.stat_consumption] == null ? null : costs[d.stat_consumption]),
+    source: total ? total.load_kwh : null,
+    sourceCost: total ? total.energy_cost : null,
+    sourceEntity: sourceEntity || null,
+    floor: 0.01,
+    // Statistics of a sum sensor may start later than those of its parts.
+    parentsCoverParts: true,
+  };
+}
+
+export function buildTree(hass, prefs, config, texts, measure = liveMeasure(hass, config)) {
+  const key = measure.key;
+  const devices = (prefs.device_consumption || []).filter((d) => d[key]);
   const byStat = new Map(devices.map((d) => [d.stat_consumption, d]));
   const wanted = config.areas ? new Set(config.areas) : null;
   const excluded = new Set(config.exclude || []);
   const name = (d) =>
-    d.name || (hass.states[d.stat_rate] && hass.states[d.stat_rate].attributes.friendly_name) || d.stat_rate;
+    d.name || (hass.states[d[key]] && hass.states[d[key]].attributes.friendly_name) || d[key];
 
   // Top-level devices decide the area; their children follow them.
   const topOf = (d) => {
@@ -77,18 +122,18 @@ export function buildTree(hass, prefs, config, texts) {
     return current;
   };
   const included = devices.filter((d) => {
-    if (excluded.has(d.stat_rate)) return false;
+    if (excluded.has(d.stat_rate) || excluded.has(d.stat_consumption)) return false;
     if (!wanted) return true;
-    return wanted.has(areaOf(hass, topOf(d).stat_rate));
+    return wanted.has(areaOf(hass, topOf(d)[key]));
   });
 
   const nodes = new Map();
   for (const d of included) {
     nodes.set(d.stat_consumption, {
-      id: d.stat_rate,
-      entity: d.stat_rate,
+      id: d[key],
+      entity: d[key],
       name: name(d),
-      value: Math.max(watts(hass.states[d.stat_rate]) || 0, 0),
+      value: Math.max(measure.value(d) || 0, 0),
       children: [],
       device: d,
     });
@@ -108,6 +153,14 @@ export function buildTree(hass, prefs, config, texts) {
     }
   }
 
+  if (measure.parentsCoverParts) {
+    const cover = (node) => {
+      node.children.forEach(cover);
+      node.value = Math.max(node.value, node.children.reduce((sum, c) => sum + c.value, 0));
+    };
+    tops.forEach(cover);
+  }
+
   let level = tops;
   if (config.group_by_area !== false) {
     const groups = new Map();
@@ -124,15 +177,16 @@ export function buildTree(hass, prefs, config, texts) {
   }
 
   const measured = level.reduce((sum, n) => sum + n.value, 0);
-  const meter = config.source ? watts(hass.states[config.source]) : null;
+  const meter = measure.source;
+  const floor = measure.floor;
   const root = {
     id: "root",
-    entity: config.source || null,
-    name: config.title || texts.total,
+    entity: measure.sourceEntity,
+    name: (measure.key === "stat_rate" && config.title) || texts.total,
     value: meter == null ? measured : Math.max(meter, 0),
     children: level,
   };
-  if (meter != null && meter - measured > Math.max(1, meter * 0.005)) {
+  if (meter != null && meter - measured > Math.max(floor, meter * 0.005)) {
     root.children = [...level, { id: UNTRACKED, name: texts.untracked, value: meter - measured, children: [], untracked: true }];
   }
 
@@ -143,19 +197,100 @@ export function buildTree(hass, prefs, config, texts) {
     if (!node.device) return;
     const parts = node.children.reduce((sum, c) => sum + c.value, 0);
     const rest = node.value - parts;
-    if (rest > Math.max(1, node.value * 0.01)) {
+    if (rest > Math.max(floor, node.value * 0.01)) {
       node.children.push({ id: `${node.id}:rest`, name: `${texts.rest} ${node.name}`, value: rest, children: [], rest: true });
     }
   };
   root.children.forEach(addRest);
+  if (measure.cost) addCosts(root, measure);
 
-  const minimum = config.min_watts == null ? 1 : config.min_watts;
+  const minimum = config.min_watts == null ? floor : config.min_watts;
   const prune = (node) => {
     node.children = node.children.filter((c) => c.value >= minimum).map(prune);
     node.children.sort((a, b) => (a.untracked ? 1 : b.untracked ? -1 : b.value - a.value));
     return node;
   };
   return prune(root);
+}
+
+/**
+ * Spreads money over the tree: a device's own cost, else the sum of its
+ * parts; an area the sum of its devices; what is left of the site's cost
+ * goes to the untracked part.
+ */
+function addCosts(root, measure) {
+  const sum = (nodes) => nodes.reduce((total, n) => total + (n.cost || 0), 0);
+  const visit = (node) => {
+    const parts = node.children.filter((c) => !c.rest);
+    parts.forEach(visit);
+    const partsCost = sum(parts);
+    const own = node.device ? measure.cost(node.device) : null;
+    node.cost = own != null && own >= partsCost ? own : partsCost;
+    const rest = node.children.find((c) => c.rest);
+    if (rest) rest.cost = Math.max(node.cost - partsCost, 0);
+  };
+  const known = root.children.filter((c) => !c.untracked);
+  known.forEach(visit);
+  root.cost = measure.sourceCost == null ? sum(known) : measure.sourceCost;
+  const untracked = root.children.find((c) => c.untracked);
+  if (untracked) untracked.cost = Math.max(root.cost - sum(known), 0);
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+/** A local date as YYYY-MM-DD. */
+export function isoDate(day) {
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+}
+
+/**
+ * The day, week (Monday first), month or year around ``now``, moved
+ * ``offset`` whole periods back (negative) or forward. End is exclusive.
+ */
+export function periodRange(now, period, offset = 0) {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let start;
+  let end;
+  if (period === "day") {
+    start = new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset);
+    end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+  } else if (period === "week") {
+    const monday = d.getDate() - ((d.getDay() + 6) % 7);
+    start = new Date(d.getFullYear(), d.getMonth(), monday + 7 * offset);
+    end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  } else if (period === "month") {
+    start = new Date(d.getFullYear(), d.getMonth() + offset, 1);
+    end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+  } else {
+    start = new Date(d.getFullYear() + offset, 0, 1);
+    end = new Date(start.getFullYear() + 1, 0, 1);
+  }
+  return { start, end };
+}
+
+/** The finer steps a period is split into, for the history bars. */
+export const STEP = { day: "hour", week: "day", month: "day", year: "month" };
+
+/** ISO week number of a date. */
+export function isoWeek(day) {
+  const t = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - yearStart) / 86400000 + 1) / 7);
+}
+
+/** Total change of each statistic from a statistics_during_period answer. */
+export function sumChanges(result) {
+  const totals = {};
+  for (const [id, rows] of Object.entries(result || {})) {
+    totals[id] = rows.reduce((sum, row) => sum + (Number.isFinite(row.change) ? row.change : 0), 0);
+  }
+  return totals;
+}
+
+/** How far the consumption-weighted spot price is from the period's average, in %. */
+export function spotDifference(summary) {
+  if (!summary || summary.average_spot_price == null || !summary.market_spot_price) return null;
+  return ((summary.average_spot_price - summary.market_spot_price) / Math.abs(summary.market_spot_price)) * 100;
 }
 
 /** Gives every node a colour: one per area, kept by everything inside it. */
@@ -283,12 +418,38 @@ function clip(text, length) {
   return text.length > length ? `${text.slice(0, Math.max(length - 1, 1))}…` : text;
 }
 
+function formatKwh(value, locale) {
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits })} kWh`;
+}
+
+function formatMoney(value, locale, currency) {
+  return value.toLocaleString(locale, { style: "currency", currency: currency || "EUR", maximumFractionDigits: 2, minimumFractionDigits: 2 });
+}
+
+/** A price per kWh: cents for euros, else the currency itself. */
+function formatPrice(value, locale, currency) {
+  if (!currency || currency === "EUR") {
+    return `${(value * 100).toLocaleString(locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} c/kWh`;
+  }
+  return `${value.toLocaleString(locale, { maximumFractionDigits: 3 })} ${currency}/kWh`;
+}
+
+const PERIODS = ["day", "week", "month", "year"];
+const REFRESH_MS = 5 * 60 * 1000;
+
 class ElectricitySunburstCard extends HTMLElement {
   setConfig(config) {
     if (config.areas && !Array.isArray(config.areas)) throw new Error("areas must be a list of area ids");
     if (config.parents && !["outside", "inside"].includes(config.parents)) throw new Error("parents must be outside or inside");
-    if (config.chart && !["sunburst", "sankey", "none"].includes(config.chart)) throw new Error("chart must be sunburst, sankey or none");
-    this._config = { parents: "outside", group_by_area: true, chart: "sunburst", list: true, ...config };
+    if (config.chart && !["sunburst", "sankey", "both", "none"].includes(config.chart)) throw new Error("chart must be sunburst, sankey, both or none");
+    if (config.mode && !["live", "energy"].includes(config.mode)) throw new Error("mode must be live or energy");
+    if (config.mode === "energy" && !config.site && !config.config_entry) throw new Error("energy mode needs site: an entity of the Electricity Cost site");
+    if (config.period && !PERIODS.includes(config.period)) throw new Error("period must be day, week, month or year");
+    this._config = { parents: "outside", group_by_area: true, chart: "sunburst", list: true, mode: "live", ...config };
+    this._energy = this._config.mode === "energy";
+    this._period = this._period || this._config.period || "month";
+    this._offset = this._offset || 0;
     this._signature = null;
     this._collapsed = this._collapsed || new Set();
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
@@ -298,6 +459,11 @@ class ElectricitySunburstCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (!this._prefs && !this._loading) this._loadPrefs();
+    if (this._energy) {
+      // Energy of a period changes slowly: fetch it, not every state change.
+      if (this._prefs && !this._fetching && (!this._data || Date.now() - this._fetchedAt > REFRESH_MS)) this._loadPeriod();
+      return;
+    }
     const signature = this._watched().map((id) => hass.states[id] && hass.states[id].state).join("|");
     if (signature !== this._signature) {
       this._signature = signature;
@@ -319,10 +485,74 @@ class ElectricitySunburstCard extends HTMLElement {
     }
     this._loading = false;
     this._signature = null;
-    this._render();
+    if (this._energy && this._prefs) this._loadPeriod();
+    else this._render();
     // Pick up changes to the energy settings now and then.
     clearTimeout(this._reload);
     this._reload = setTimeout(() => { this._prefs = null; }, 10 * 60 * 1000);
+  }
+
+  async _entryId() {
+    if (this._config.config_entry) return this._config.config_entry;
+    if (!this._entry) {
+      const entry = await this._hass.callWS({ type: "config/entity_registry/get", entity_id: this._config.site });
+      this._entry = entry.config_entry_id;
+    }
+    return this._entry;
+  }
+
+  async _summary(entryId, range, step) {
+    const answer = await this._hass.callWS({
+      type: "call_service",
+      domain: "electricity_cost",
+      service: "get_summary",
+      service_data: { config_entry_id: entryId, start: isoDate(range.start), end: isoDate(range.end), period: step },
+      return_response: true,
+    });
+    return answer.response;
+  }
+
+  /** Summary, device energy and the comparison for the chosen period. */
+  async _loadPeriod() {
+    this._fetching = true;
+    const period = this._period;
+    const offset = this._offset;
+    const ask = `${period}:${offset}`;
+    this._render();
+    try {
+      const entryId = await this._entryId();
+      const range = periodRange(new Date(), period, offset);
+      const ids = (this._prefs.device_consumption || []).map((d) => d.stat_consumption).filter(Boolean);
+      const [summary, stats] = await Promise.all([
+        this._summary(entryId, range, STEP[period]),
+        ids.length ? this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: range.start.toISOString(),
+          end_time: range.end.toISOString(),
+          statistic_ids: ids,
+          period: period === "year" ? "month" : period === "day" ? "hour" : "day",
+          types: ["change"],
+          units: { energy: "kWh" },
+        }) : {},
+      ]);
+      if (this._config.compare !== false && (!this._compare || Date.now() - this._comparedAt > REFRESH_MS)) {
+        const now = new Date();
+        const rows = await Promise.all(PERIODS.map((p) => this._summary(entryId, periodRange(now, p), "year")));
+        this._compare = PERIODS.map((p, i) => ({ period: p, total: rows[i].total }));
+        this._comparedAt = Date.now();
+      }
+      if (ask === `${this._period}:${this._offset}`) {
+        this._data = { summary, kwh: sumChanges(stats), range };
+        this._fetchedAt = Date.now();
+        this._error = null;
+      }
+    } catch (err) {
+      this._error = (err && err.message) || String(err);
+      this._fetchedAt = Date.now();
+    }
+    this._fetching = false;
+    if (ask !== `${this._period}:${this._offset}`) this._loadPeriod();
+    else this._render();
   }
 
   _watched() {
@@ -337,29 +567,122 @@ class ElectricitySunburstCard extends HTMLElement {
     return TEXTS[language.split("-")[0]] || TEXTS.en;
   }
 
+  _currency() {
+    return (this._hass && this._hass.config && this._hass.config.currency) || "EUR";
+  }
+
+  /** Power or energy, and money when there is a cost. */
+  _amount(node, locale, withCost = false) {
+    if (!this._energy) return formatWatts(node.value, locale);
+    const energy = formatKwh(node.value, locale);
+    return withCost && node.cost != null ? `${energy} · ${formatMoney(node.cost, locale, this._currency())}` : energy;
+  }
+
   _render() {
     if (!this.shadowRoot || !this._config) return;
     const texts = this._texts();
     const locale = (this._hass && this._hass.locale && this._hass.locale.language) || undefined;
     const title = this._config.title ? `<h1 class="card-header">${escapeHtml(this._config.title)}</h1>` : "";
     let body;
-    if (this._error) body = `<div class="note">${escapeHtml(this._error)}</div>`;
+    if (this._error && !(this._energy && this._data)) body = `<div class="note">${escapeHtml(this._error)}</div>`;
     else if (!this._hass || !this._prefs) body = `<div class="note">${escapeHtml(texts.loading)}</div>`;
+    else if (this._energy) body = this._energyBody(texts, locale);
     else body = this._body(texts, locale);
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card>${title}${body}</ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="frame">${title}${body}</div></ha-card>`;
     this._bind(locale);
   }
 
-  _body(texts, locale) {
-    const root = colorize(buildTree(this._hass, this._prefs, this._config, texts));
+  _body(texts, locale, measure) {
+    const root = colorize(buildTree(this._hass, this._prefs, this._config, texts, measure));
     this._root = root;
     this._nodes = [];
-    if (!root.children.length) return `<div class="note">${escapeHtml(texts.noData)}</div>`;
-    let chart = "";
-    if (this._config.chart === "sunburst") chart = this._sunburst(root, locale);
-    else if (this._config.chart === "sankey") chart = this._sankey(root, locale);
+    if (!root.children.length) return `<div class="note">${escapeHtml(this._energy ? texts.noEnergy : texts.noData)}</div>`;
+    const chart = this._config.chart;
     const list = this._config.list === false ? "" : this._list(root, locale);
-    return chart + list;
+    const sunburst = chart === "sunburst" || chart === "both" ? this._sunburst(root, locale) : "";
+    const sankey = chart === "sankey" || chart === "both" ? this._sankey(root, locale) : "";
+    if (chart === "both") return `<div class="duo"><div>${sunburst}${list}</div><div>${sankey}${this._extra || ""}</div></div>`;
+    return sunburst + sankey + list + (this._extra || "");
+  }
+
+  _periodLabel(range, locale, texts) {
+    const start = range.start;
+    if (this._period === "day") return start.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    if (this._period === "week") {
+      const last = new Date(range.end.getFullYear(), range.end.getMonth(), range.end.getDate() - 1);
+      const fmt = { day: "numeric", month: "short" };
+      return `${texts.week} ${isoWeek(start)} · ${start.toLocaleDateString(locale, fmt)} – ${last.toLocaleDateString(locale, fmt)}`;
+    }
+    if (this._period === "month") return start.toLocaleDateString(locale, { month: "long", year: "numeric" });
+    return String(start.getFullYear());
+  }
+
+  _energyBody(texts, locale) {
+    const currency = this._currency();
+    const range = periodRange(new Date(), this._period, this._offset);
+    const tabs = PERIODS.map((p) =>
+      `<button class="tab${p === this._period ? " on" : ""}" data-period="${p}">${escapeHtml(texts.periods[p])}</button>`).join("");
+    const nav = `<div class="nav"><button class="step" data-step="-1" aria-label="‹"><ha-icon icon="mdi:chevron-left"></ha-icon></button>` +
+      `<span class="when">${escapeHtml(this._periodLabel(range, locale, texts))}</span>` +
+      `<button class="step" data-step="1" aria-label="›"${this._offset >= 0 ? " disabled" : ""}><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
+    const head = `<div class="controls"><div class="tabs">${tabs}</div>${nav}</div>`;
+    const data = this._data;
+    const busy = this._fetching ? " busy" : "";
+    if (!data) return `${head}<div class="note">${escapeHtml(texts.loading)}</div>`;
+    const total = data.summary.total;
+    const measure = energyMeasure(data.kwh, total.devices_cost || {}, total, this._config.site);
+
+    // The money and the spot price of the period.
+    const diff = spotDifference(total);
+    const cls = diff == null ? "" : diff <= 0 ? "good" : "bad";
+    const tiles = `<div class="tiles">` +
+      `<div class="tile"><span class="k">${escapeHtml(texts.energy)}</span><span class="v">${escapeHtml(formatKwh(total.load_kwh || 0, locale))}</span></div>` +
+      `<div class="tile"><span class="k">${escapeHtml(texts.cost)}</span><span class="v">${escapeHtml(formatMoney(total.net_cost || 0, locale, currency))}</span>` +
+      `<span class="s">${escapeHtml(texts.fees)} ${escapeHtml(formatMoney(total.fixed_cost || 0, locale, currency))}</span></div>` +
+      `<div class="tile"><span class="k">${escapeHtml(texts.avgPrice)}</span><span class="v">${total.average_price == null ? "–" : escapeHtml(formatPrice(total.average_price, locale, currency))}</span>` +
+      `<span class="s">${escapeHtml(texts.allIn)}</span></div>` +
+      `<div class="tile ${cls}"><span class="k">${escapeHtml(texts.spot)}</span>` +
+      `<span class="v">${total.average_spot_price == null ? "–" : escapeHtml(formatPrice(total.average_spot_price, locale, currency))}</span>` +
+      `<span class="s">${total.market_spot_price == null ? "" : `${escapeHtml(texts.market)} ${escapeHtml(formatPrice(total.market_spot_price, locale, currency))}`}` +
+      `${diff == null ? "" : ` · <b>${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(0)} %</b>`}</span></div></div>`;
+
+    this._extra = this._history(data.summary.rows || [], locale, texts) + this._comparison(locale, texts);
+    return `${head}<div class="period${busy}">${tiles}${this._body(texts, locale, measure)}</div>`;
+  }
+
+  /** One bar per hour, day or month: how far your spot was from the average. */
+  _history(rows, locale, texts) {
+    const points = rows.map((row) => ({ row, diff: spotDifference(row) })).filter((p) => p.diff != null);
+    if (points.length < 2) return "";
+    const width = 400;
+    const height = 90;
+    const mid = height / 2;
+    const top = Math.max(...points.map((p) => Math.abs(p.diff)), 10);
+    const slot = width / points.length;
+    const bars = points.map((p, i) => {
+      const h = (Math.min(Math.abs(p.diff), top) / top) * (mid - 4);
+      const y = p.diff > 0 ? mid - h : mid;
+      const when = new Date(p.row.start).toLocaleString(locale, this._period === "year" ? { month: "short" } : this._period === "day" ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric" });
+      const tip = `${when}: ${p.diff > 0 ? "+" : "−"}${Math.abs(p.diff).toFixed(0)} % · ${formatPrice(p.row.average_spot_price, locale, this._currency())} / ${formatPrice(p.row.market_spot_price, locale, this._currency())}`;
+      return `<rect x="${i * slot + slot * 0.15}" y="${y}" width="${Math.max(slot * 0.7, 1)}" height="${Math.max(h, 0.5)}" rx="1" class="${p.diff > 0 ? "bad" : "good"}"><title>${escapeHtml(tip)}</title></rect>`;
+    }).join("");
+    return `<div class="section"><div class="section-head">${escapeHtml(texts.history)}<span class="hint">± ${top.toFixed(0)} %</span></div>` +
+      `<svg class="history" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><line x1="0" x2="${width}" y1="${mid}" y2="${mid}" class="axis"></line>${bars}</svg></div>`;
+  }
+
+  /** Your spot price and the average of today, this week, month and year. */
+  _comparison(locale, texts) {
+    if (this._config.compare === false || !this._compare) return "";
+    const currency = this._currency();
+    const rows = this._compare.map(({ period, total }) => {
+      const diff = spotDifference(total);
+      const yours = total.average_spot_price == null ? "–" : formatPrice(total.average_spot_price, locale, currency);
+      const market = total.market_spot_price == null ? "–" : formatPrice(total.market_spot_price, locale, currency);
+      const badge = diff == null ? "" : `<span class="badge ${diff <= 0 ? "good" : "bad"}">${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(0)} %</span>`;
+      return `<div class="crow"><span>${escapeHtml(texts.current[period])}</span><span class="num">${escapeHtml(yours)}</span><span class="num muted">${escapeHtml(market)}</span>${badge}</div>`;
+    }).join("");
+    return `<div class="section"><div class="section-head">${escapeHtml(texts.compare)}</div>` +
+      `<div class="crow head"><span></span><span class="num">${escapeHtml(texts.yours)}</span><span class="num">${escapeHtml(texts.market)}</span><span></span></div>${rows}</div>`;
   }
 
   /** An index for a node, used by the click and hover handlers. */
@@ -393,12 +716,14 @@ class ElectricitySunburstCard extends HTMLElement {
         const named = fits >= 4;
         label = `<g transform="translate(${x} ${y}) rotate(${turn})">` +
           (named ? `<text y="-2" class="name">${escapeHtml(clip(arc.node.label || arc.node.name, fits))}</text>` : "") +
-          `<text y="${named ? 8 : 3}" class="value">${escapeHtml(formatWatts(arc.node.value, locale))}</text></g>`;
+          `<text y="${named ? 8 : 3}" class="value">${escapeHtml(this._amount(arc.node, locale))}</text></g>`;
       }
       return `<g class="hit" data-node="${this._ref(arc.node)}"><path d="${d}" fill="${fill}"></path>${label}</g>`;
     }).join("");
-    const center = `<text x="${c}" y="${c - 6}" class="center-name" id="center-name">${escapeHtml(root.name)}</text>` +
-      `<text x="${c}" y="${c + 14}" class="center-value" id="center-value">${escapeHtml(formatWatts(root.value, locale))}</text>`;
+    const money = this._energy && root.cost != null
+      ? `<text x="${c}" y="${c + 30}" class="center-cost" id="center-cost">${escapeHtml(formatMoney(root.cost, locale, this._currency()))}</text>` : "";
+    const center = `<text x="${c}" y="${c - (money ? 12 : 6)}" class="center-name" id="center-name">${escapeHtml(root.name)}</text>` +
+      `<text x="${c}" y="${c + (money ? 8 : 14)}" class="center-value" id="center-value">${escapeHtml(this._amount(root, locale))}</text>${money}`;
     return `<div class="chart"><svg class="sunburst" viewBox="0 0 ${size} ${size}" role="img">${paths}<g>${center}</g></svg></div>`;
   }
 
@@ -424,7 +749,7 @@ class ElectricitySunburstCard extends HTMLElement {
         `<rect x="${bar.x}" y="${bar.y}" width="${bar.w}" height="${bar.h}" rx="2" fill="${fill}"></rect>` +
         `<rect x="${bar.x}" y="${bar.y}" width="${room + bar.w}" height="${Math.max(bar.h, 26)}" fill="transparent"></rect>` +
         `<text x="${tx}" y="${cy - 2}" class="s-name">${escapeHtml(clip(node.label || node.name, chars))}</text>` +
-        `<text x="${tx}" y="${cy + 11}" class="s-value">${escapeHtml(formatWatts(node.value, locale))}</text></g>`;
+        `<text x="${tx}" y="${cy + 11}" class="s-value">${escapeHtml(clip(this._amount(node, locale, true), Math.max(chars + 4, 12)))}</text></g>`;
     }).join("");
     return `<div class="chart"><svg class="sankey" viewBox="-2 -2 ${plan.width + 4} ${plan.height + 4}" role="img">${links}${bars}</svg></div>`;
   }
@@ -432,25 +757,27 @@ class ElectricitySunburstCard extends HTMLElement {
   _list(root, locale) {
     const rows = [];
     const share = (value) => (root.value > 0 ? (value / root.value) * 100 : 0);
+    const money = this._energy;
     const add = (node, depth, hidden) => {
       const index = this._ref(node);
       const open = !this._collapsed.has(node.id);
       const toggle = node.children.length ? `<ha-icon class="chevron${open ? " open" : ""}" icon="mdi:chevron-right"></ha-icon>` : `<span class="chevron"></span>`;
       const color = shade(node.color, node.depth, node.rest);
       const pct = share(node.value);
+      const cost = money ? `<span class="cost">${node.cost == null ? "" : escapeHtml(formatMoney(node.cost, locale, this._currency()))}</span>` : "";
       rows.push(
-        `<div class="row depth-${Math.min(depth, 3)}${hidden ? " hidden" : ""}${node.entity || node.untracked || node.children.length ? " clickable" : ""}" data-node="${index}">` +
+        `<div class="row depth-${Math.min(depth, 3)}${money ? " money" : ""}${hidden ? " hidden" : ""}${node.entity || node.untracked || node.children.length ? " clickable" : ""}" data-node="${index}">` +
         `${toggle}<span class="dot" style="background:${color}"></span>` +
         `<span class="label">${escapeHtml(node.label || node.name)}</span>` +
-        `<span class="amount">${escapeHtml(formatWatts(node.value, locale))}</span>` +
+        `<span class="amount">${escapeHtml(this._amount(node, locale))}</span>${cost}` +
         `<span class="pct">${pct < 1 && pct > 0 ? "<1" : Math.round(pct)} %</span>` +
         `<span class="track"><span class="fill" style="width:${Math.min(pct, 100)}%;background:${color}"></span></span></div>`,
       );
       node.children.forEach((child) => add(child, depth + 1, hidden || !open));
     };
     root.children.forEach((child) => add(child, 0, false));
-    const total = this._config.chart === "sunburst" ? "" :
-      `<div class="total"><span>${escapeHtml(root.name)}</span><span>${escapeHtml(formatWatts(root.value, locale))}</span></div>`;
+    const total = this._config.chart === "sunburst" || this._config.chart === "both" ? "" :
+      `<div class="total"><span>${escapeHtml(root.name)}</span><span>${escapeHtml(this._amount(root, locale, true))}</span></div>`;
     return `${total}<div class="list">${rows.join("")}</div>`;
   }
 
@@ -460,22 +787,41 @@ class ElectricitySunburstCard extends HTMLElement {
   }
 
   _bind(locale) {
+    this.shadowRoot.querySelectorAll("[data-period]").forEach((element) => {
+      element.addEventListener("click", () => {
+        if (element.dataset.period === this._period) return;
+        this._period = element.dataset.period;
+        this._offset = 0;
+        this._loadPeriod();
+      });
+    });
+    this.shadowRoot.querySelectorAll("[data-step]").forEach((element) => {
+      element.addEventListener("click", () => {
+        this._offset = Math.min(this._offset + Number(element.dataset.step), 0);
+        this._loadPeriod();
+      });
+    });
     if (!this._nodes) return;
     const name = this.shadowRoot.getElementById("center-name");
     const value = this.shadowRoot.getElementById("center-value");
+    const cost = this.shadowRoot.getElementById("center-cost");
+    const money = (node) => (node.cost == null ? "" : formatMoney(node.cost, locale, this._currency()));
     const show = (node) => {
       if (!name || !value) return;
       if (!node) {
         name.textContent = this._root.name;
-        value.textContent = formatWatts(this._root.value, locale);
+        value.textContent = this._amount(this._root, locale);
+        if (cost) cost.textContent = money(this._root);
         return;
       }
       const share = this._root.value > 0 ? Math.round((node.value / this._root.value) * 100) : 0;
       name.textContent = clip(node.label || node.name, 18);
-      value.textContent = `${formatWatts(node.value, locale)} · ${share} %`;
+      value.textContent = `${this._amount(node, locale)} · ${share} %`;
+      if (cost) cost.textContent = money(node);
     };
     this.shadowRoot.querySelectorAll("[data-node]").forEach((element) => {
       const node = this._nodes[Number(element.dataset.node)];
+      if (!node) return;
       element.addEventListener("mouseenter", () => show(node));
       element.addEventListener("mouseleave", () => show(null));
       element.addEventListener("click", () => {
@@ -487,7 +833,8 @@ class ElectricitySunburstCard extends HTMLElement {
           this._render();
           return;
         }
-        this._openMoreInfo(node.entity || (node.untracked || node === this._root ? this._config.source : null));
+        const whole = this._energy ? this._config.site : this._config.source;
+        this._openMoreInfo(node.entity || (node.untracked || node === this._root ? whole : null));
       });
     });
   }
@@ -506,7 +853,41 @@ class ElectricitySunburstCard extends HTMLElement {
 }
 
 const STYLE = `
-  ha-card { padding-bottom: 12px; overflow: hidden; }
+  ha-card { display: block; padding-bottom: 12px; overflow: hidden; }
+  .frame { container: card / inline-size; }
+  .duo { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  @container card (min-width: 760px) { .duo { grid-template-columns: 1fr 1fr; align-items: start; } }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 0; }
+  .tabs { display: inline-flex; background: var(--secondary-background-color, rgba(127,127,127,0.12)); border-radius: 18px; padding: 3px; }
+  .tab { border: 0; background: none; color: var(--primary-text-color); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 15px; cursor: pointer; }
+  .tab.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .nav { display: inline-flex; align-items: center; gap: 4px; }
+  .when { font-size: 14px; font-weight: 500; min-width: 120px; text-align: center; }
+  .step { border: 0; background: none; color: var(--primary-text-color); cursor: pointer; padding: 4px; border-radius: 50%; display: inline-flex; }
+  .step:hover:not([disabled]) { background: var(--secondary-background-color, rgba(127,127,127,0.12)); }
+  .step[disabled] { opacity: 0.3; cursor: default; }
+  .period { transition: opacity 0.2s; }
+  .period.busy { opacity: 0.5; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 12px 12px 0; }
+  .tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
+  .tile .k { font-size: 12px; color: var(--secondary-text-color); }
+  .tile .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .s { font-size: 12px; color: var(--secondary-text-color); }
+  .tile.good .v, .badge.good { color: var(--success-color, #43a047); }
+  .tile.bad .v, .badge.bad { color: var(--error-color, #e53935); }
+  .section { margin: 12px 16px 0; }
+  .section-head { display: flex; justify-content: space-between; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
+  .hint { font-size: 12px; color: var(--secondary-text-color); font-weight: 400; }
+  svg.history { height: 90px; }
+  .history .axis { stroke: var(--divider-color, rgba(127,127,127,0.3)); stroke-width: 1; }
+  .history rect.good { fill: var(--success-color, #43a047); }
+  .history rect.bad { fill: var(--error-color, #e53935); }
+  .crow { display: grid; grid-template-columns: 1fr auto auto 56px; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--divider-color, rgba(127,127,127,0.15)); font-size: 14px; }
+  .crow.head { font-size: 12px; color: var(--secondary-text-color); border-bottom: 0; padding-bottom: 0; }
+  .crow .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .crow .muted { color: var(--secondary-text-color); }
+  .badge { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .center-cost { font-size: 13px; fill: var(--secondary-text-color); text-anchor: middle; }
   .card-header { margin: 0; padding: 12px 16px 0; font-size: var(--ha-card-header-font-size, 20px); font-weight: var(--ha-font-weight-normal, 400); }
   .chart { padding: 8px 12px 0; }
   svg { width: 100%; display: block; margin: 0 auto; }
@@ -531,6 +912,9 @@ const STYLE = `
     display: grid; grid-template-columns: 20px 12px 1fr auto 44px; grid-template-rows: auto 4px;
     align-items: center; column-gap: 8px; row-gap: 4px; padding: 7px 8px; border-radius: 10px;
   }
+  .row.money { grid-template-columns: 20px 12px 1fr auto 64px 40px; }
+  .cost { text-align: right; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); font-size: 13px; }
+  .row.money .track { grid-column: 3 / 7; }
   .row.clickable { cursor: pointer; }
   .row.clickable:hover { background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
   .row.hidden { display: none; }
@@ -556,7 +940,7 @@ if (!customElements.get("electricity-sunburst-card")) {
   window.customCards.push({
     type: "electricity-sunburst-card",
     name: "Electricity sunburst",
-    description: "Live power per area, device and part: rings, flow or list.",
+    description: "Power now, or energy and cost of a day, week, month or year, per area, device and part.",
     documentationURL: "https://github.com/vanhanit/ha-electricity-cost#sunburst-card",
   });
   console.info(`%c electricity-sunburst-card ${VERSION} `, "background:#43a047;color:#fff");

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- The card has an energy mode (`mode: energy`): energy and cost of a day,
+  week, month or year per area, device and part, with tiles for the
+  energy, cost, average price and spot price, and a comparison of your
+  spot price against the average of the same hours.
+- `chart: both` shows the rings and the flow side by side on a wide card.
+- `get_summary` also gives `market_spot_price`: the plain average spot
+  price of the period's intervals, to compare with the consumption-weighted
+  `average_spot_price`.
+
 ## 0.7.0
 
 - New price attribute `forecast_earlier`: the prediction for the hours

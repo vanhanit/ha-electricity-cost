@@ -72,6 +72,7 @@ _SUMS = {
     "export_revenue": "export_revenue",
     "savings": SAVINGS,
     "spot_kwh_weighted": "spot_excl_vat * m_grid_import",
+    "spot_sum": "spot_excl_vat",
     "untracked_cost": "untracked_cost",
 }
 

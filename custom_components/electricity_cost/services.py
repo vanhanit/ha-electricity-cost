@@ -113,6 +113,7 @@ def summary_dict(summary: Summary) -> dict[str, Any]:
         "average_price": r(summary.avg_price, 5),
         "average_energy_price": r(summary.avg_energy_price, 5),
         "average_spot_price": r(summary.avg_spot, 5),
+        "market_spot_price": r(summary.market_spot, 5),
         "devices_cost": {k: round(v, 4) for k, v in summary.devices_cost.items()},
         "untracked_cost": r(summary.untracked_cost),
     }
