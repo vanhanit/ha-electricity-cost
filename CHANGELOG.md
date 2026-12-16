@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1
+
+- `get_summary` gives `market_spot_price_day_weighted`: the average spot
+  price of each day weighted by that day's import. Over a week, month or
+  year the plain average flatters the market, because most energy is used
+  in winter when every hour is dear; the day-weighted average leaves only
+  the timing within the day.
+- The card compares your spot price with the day-weighted average and
+  shows the plain average beside it.
+
 ## 0.8.0
 
 - The card has an energy mode (`mode: energy`): energy and cost of a day,

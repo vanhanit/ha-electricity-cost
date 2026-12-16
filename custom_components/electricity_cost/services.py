@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -27,7 +28,7 @@ from .const import (
     SERVICE_GET_SUMMARY,
     SERVICE_RECALCULATE,
 )
-from .domain.summary import Period, Summary, period_start
+from .domain.summary import Period, Summary, day_weighted_spot, period_start
 from .providers.base import AuthenticationError, ProviderError
 
 ATTR_ENTRY = "config_entry_id"
@@ -114,6 +115,7 @@ def summary_dict(summary: Summary) -> dict[str, Any]:
         "average_energy_price": r(summary.avg_energy_price, 5),
         "average_spot_price": r(summary.avg_spot, 5),
         "market_spot_price": r(summary.market_spot, 5),
+        "market_spot_price_day_weighted": r(summary.day_weighted_spot, 5),
         "devices_cost": {k: round(v, 4) for k, v in summary.devices_cost.items()},
         "untracked_cost": r(summary.untracked_cost),
     }
@@ -135,6 +137,17 @@ async def _async_summary(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
     start, end = _range(call)
     period_name: str = call.data[ATTR_PERIOD]
     rows: list[dict[str, Any]] = []
+    tz = dt_util.get_default_time_zone()
+    points = await hass.async_add_executor_job(
+        db.spot_points, _local_start(start), _local_start(end)
+    )
+    moments = [point[0] for point in points]
+
+    def weighted(first: datetime, last: datetime) -> float | None:
+        """Day-weighted spot of the points in ``[first, last)``."""
+        low = bisect_left(moments, first)
+        high = bisect_left(moments, last)
+        return day_weighted_spot(points[low:high], tz)
 
     if period_name in ("quarter", "hour"):
         if (end - start).days > MAX_FINE_DAYS:
@@ -150,7 +163,10 @@ async def _async_summary(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
             if period_name == "hour":
                 moment = moment.replace(minute=0)
             buckets[moment.isoformat()].add(record)
+        length = timedelta(hours=1) if period_name == "hour" else timedelta(minutes=15)
         for key in sorted(buckets):
+            first = datetime.fromisoformat(key)
+            buckets[key].day_weighted_spot = weighted(first, first + length)
             row = summary_dict(buckets[key])
             row["start"] = key
             if period_name == "quarter":
@@ -167,6 +183,9 @@ async def _async_summary(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
                 _local_start(min(following, end)),
             )
             summary.start = bucket
+            summary.day_weighted_spot = weighted(
+                _local_start(max(bucket, start)), _local_start(min(following, end))
+            )
             if summary.intervals:
                 rows.append(summary_dict(summary))
             bucket = following
@@ -175,6 +194,7 @@ async def _async_summary(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
         db.summary, _local_start(start), _local_start(end)
     )
     total.start = start
+    total.day_weighted_spot = day_weighted_spot(points, tz)
     return {
         "site": coordinator.ledger.site,
         "period": period_name,

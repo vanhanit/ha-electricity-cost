@@ -87,3 +87,12 @@ test("spot difference against the market average", () => {
   assert.equal(spotDifference({ average_spot_price: null, market_spot_price: 0.1 }), null);
   assert.equal(spotDifference({ average_spot_price: 0.1, market_spot_price: 0 }), null);
 });
+
+test("the day-weighted average is the yardstick when there is one", async () => {
+  const { marketReference } = await import("../../custom_components/electricity_cost/frontend/electricity-sunburst-card.js");
+  const year = { average_spot_price: 0.0623, market_spot_price: 0.0599, market_spot_price_day_weighted: 0.09 };
+  assert.equal(marketReference(year), 0.09);
+  assert.ok(spotDifference(year) < -30);
+  assert.equal(marketReference({ market_spot_price: 0.05, market_spot_price_day_weighted: null }), 0.05);
+  assert.equal(marketReference(null), null);
+});

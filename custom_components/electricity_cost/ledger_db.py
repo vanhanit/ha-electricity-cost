@@ -245,6 +245,18 @@ class LedgerDatabase:
             setattr(result, name, float(row[name]))
         return result
 
+    def spot_points(
+        self, start: datetime, end: datetime
+    ) -> list[tuple[datetime, float, float]]:
+        """(start, imported kWh, spot excl. VAT) of ``[start, end)``, oldest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT start, m_grid_import, spot_excl_vat FROM intervals "
+                "WHERE start >= ? AND start < ? ORDER BY start",
+                (_key(start), _key(end)),
+            ).fetchall()
+        return [(datetime.fromisoformat(r[0]), r[1], r[2]) for r in rows]
+
     def hourly_sums(
         self, start: datetime, columns: dict[str, str]
     ) -> tuple[dict[str, float], list[tuple[str, dict[str, float]]]]:

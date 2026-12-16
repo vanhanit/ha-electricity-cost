@@ -61,6 +61,11 @@ class Summary:
     """Sum of the spot price of every interval, for the plain average."""
     devices_cost: dict[str, float] = field(default_factory=dict)
     untracked_cost: float = 0.0
+    day_weighted_spot: float | None = None
+    """Daily average spot prices weighted by each day's import.
+
+    Set from the intervals by :func:`day_weighted_spot`; see there.
+    """
 
     def add(self, record: IntervalRecord) -> None:
         """Add one interval."""
@@ -127,6 +132,35 @@ class Summary:
         if self.intervals <= 0:
             return None
         return self.spot_sum / self.intervals
+
+
+def day_weighted_spot(
+    points: Iterable[tuple[datetime, float, float]], tz: tzinfo
+) -> float | None:
+    """Average spot price of each local day, weighted by that day's import.
+
+    ``points`` are (start, imported kWh, spot price) of intervals. Over a
+    long period the plain average of all hours is a poor yardstick: most
+    energy is used in winter, when every hour is dear, so even well-timed
+    use looks worse than the year's average. Weighting each day's average
+    by the day's use takes the season out and leaves only the timing within
+    the day. For a single day it is the plain average.
+
+    None without import.
+    """
+    days: dict[date, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for start, imported, spot in points:
+        day = days[start.astimezone(tz).date()]
+        day[0] += imported
+        day[1] += spot
+        day[2] += 1
+    weight = sum(imported for imported, _, _ in days.values())
+    if weight <= 0:
+        return None
+    return (
+        sum(imported * spot_sum / count for imported, spot_sum, count in days.values())
+        / weight
+    )
 
 
 def summarize(

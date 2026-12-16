@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -13,6 +13,7 @@ from custom_components.electricity_cost.domain.payback import Investment, paybac
 from custom_components.electricity_cost.domain.summary import (
     Period,
     Summary,
+    day_weighted_spot,
     period_start,
     summarize,
 )
@@ -157,3 +158,35 @@ def test_consumption_weighted_spot_against_the_market() -> None:
     assert summary.avg_spot == pytest.approx(0.10)
     assert summary.market_spot == pytest.approx(0.20)
     assert Summary().market_spot is None
+
+
+def test_day_weighted_spot_takes_out_the_season() -> None:
+    """Below the average every day, yet above the plain average of all hours.
+
+    A winter day with much use at dear prices and a summer day with little
+    use at cheap prices: the plain average of the two days flatters the
+    market, the day-weighted average does not.
+    """
+    winter = datetime(2026, 1, 15, tzinfo=HEL)
+    summer = datetime(2026, 7, 15, tzinfo=HEL)
+    points = [
+        (winter.replace(hour=2), 10.0, 0.08),  # cheap night, most use
+        (winter.replace(hour=18), 1.0, 0.12),
+        (summer.replace(hour=2), 0.0, 0.01),
+        (summer.replace(hour=18), 1.0, 0.03),  # little use, dearest summer hour
+    ]
+    yours = (10 * 0.08 + 1 * 0.12 + 1 * 0.03) / 12
+    plain = (0.08 + 0.12 + 0.01 + 0.03) / 4
+    assert yours > plain
+    weighted = day_weighted_spot(points, HEL)
+    assert weighted == pytest.approx((11 * 0.10 + 1 * 0.02) / 12)
+    assert yours < weighted
+    # One day: the plain average of that day.
+    assert day_weighted_spot(points[:2], HEL) == pytest.approx(0.10)
+    # A day starts at local midnight, not UTC midnight.
+    late = datetime(2026, 1, 15, 23, 30, tzinfo=HEL)
+    assert day_weighted_spot([(late, 1.0, 0.5), (winter, 1.0, 0.1)], HEL) == (
+        pytest.approx(0.3)
+    )
+    assert day_weighted_spot([(winter, 0.0, 0.1)], HEL) is None
+    assert day_weighted_spot([], HEL) is None

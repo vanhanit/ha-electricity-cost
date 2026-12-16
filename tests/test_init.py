@@ -125,6 +125,11 @@ async def test_summary_and_prices_actions(
     total = result["total"]
     assert total["market_spot_price"] is not None
     assert total["average_spot_price"] is not None
+    # One day: the day-weighted average is the plain one.
+    assert total["market_spot_price_day_weighted"] == pytest.approx(
+        total["market_spot_price"], abs=1e-4
+    )
+    assert all("market_spot_price_day_weighted" in row for row in result["rows"])
 
     month = await hass.services.async_call(
         DOMAIN,

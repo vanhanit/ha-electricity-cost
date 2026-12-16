@@ -18,7 +18,7 @@
  *   list: true                              # the list of areas and devices
  */
 
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const UNTRACKED = "__untracked__";
 const REST = "__rest__";
 const PALETTE = [
@@ -31,7 +31,7 @@ const TEXTS = {
     periods: { day: "Dag", week: "Vecka", month: "Månad", year: "År" },
     current: { day: "Idag", week: "Veckan", month: "Månaden", year: "Året" },
     week: "v.", energy: "Energi", cost: "Kostnad", fees: "varav fasta avgifter", avgPrice: "Snittpris", allIn: "allt inräknat",
-    spot: "Spotpris exkl. moms", yours: "Din förbrukning", market: "Periodens snitt", below: "under snittet", above: "över snittet",
+    spot: "Spotpris exkl. moms", yours: "Din förbrukning", market: "Snitt", plain: "rakt snitt", weightedNote: "Snittet är dagarnas snittpris vägda med din förbrukning per dag, så att årstiden inte påverkar jämförelsen. Rakt snitt: alla timmar lika.", below: "under snittet", above: "över snittet",
     history: "Din spot mot snittet", compare: "Jämfört med snittet", noEnergy: "Ingen förbrukning för perioden.",
   },
   en: {
@@ -39,7 +39,7 @@ const TEXTS = {
     periods: { day: "Day", week: "Week", month: "Month", year: "Year" },
     current: { day: "Today", week: "This week", month: "This month", year: "This year" },
     week: "w.", energy: "Energy", cost: "Cost", fees: "of which fixed fees", avgPrice: "Average price", allIn: "everything included",
-    spot: "Spot price excl. VAT", yours: "Your consumption", market: "Period average", below: "below average", above: "above average",
+    spot: "Spot price excl. VAT", yours: "Your consumption", market: "Average", plain: "plain average", weightedNote: "The average is each day's average price weighted by your use that day, so the season does not sway the comparison. Plain average: every hour alike.", below: "below average", above: "above average",
     history: "Your spot against the average", compare: "Compared with the average", noEnergy: "No consumption in the period.",
   },
 };
@@ -287,10 +287,20 @@ export function sumChanges(result) {
   return totals;
 }
 
+/**
+ * The average to compare your spot price with: each day's average weighted
+ * by your use that day (the season left out), else the plain average.
+ */
+export function marketReference(summary) {
+  if (!summary) return null;
+  return summary.market_spot_price_day_weighted != null ? summary.market_spot_price_day_weighted : summary.market_spot_price;
+}
+
 /** How far the consumption-weighted spot price is from the period's average, in %. */
 export function spotDifference(summary) {
-  if (!summary || summary.average_spot_price == null || !summary.market_spot_price) return null;
-  return ((summary.average_spot_price - summary.market_spot_price) / Math.abs(summary.market_spot_price)) * 100;
+  const reference = marketReference(summary);
+  if (!summary || summary.average_spot_price == null || !reference) return null;
+  return ((summary.average_spot_price - reference) / Math.abs(reference)) * 100;
 }
 
 /** Gives every node a colour: one per area, kept by everything inside it. */
@@ -643,7 +653,7 @@ class ElectricitySunburstCard extends HTMLElement {
       `<span class="s">${escapeHtml(texts.allIn)}</span></div>` +
       `<div class="tile ${cls}"><span class="k">${escapeHtml(texts.spot)}</span>` +
       `<span class="v">${total.average_spot_price == null ? "–" : escapeHtml(formatPrice(total.average_spot_price, locale, currency))}</span>` +
-      `<span class="s">${total.market_spot_price == null ? "" : `${escapeHtml(texts.market)} ${escapeHtml(formatPrice(total.market_spot_price, locale, currency))}`}` +
+      `<span class="s">${marketReference(total) == null ? "" : `${escapeHtml(texts.market)} ${escapeHtml(formatPrice(marketReference(total), locale, currency))}`}` +
       `${diff == null ? "" : ` · <b>${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(0)} %</b>`}</span></div></div>`;
 
     this._extra = this._history(data.summary.rows || [], locale, texts) + this._comparison(locale, texts);
@@ -663,7 +673,7 @@ class ElectricitySunburstCard extends HTMLElement {
       const h = (Math.min(Math.abs(p.diff), top) / top) * (mid - 4);
       const y = p.diff > 0 ? mid - h : mid;
       const when = new Date(p.row.start).toLocaleString(locale, this._period === "year" ? { month: "short" } : this._period === "day" ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric" });
-      const tip = `${when}: ${p.diff > 0 ? "+" : "−"}${Math.abs(p.diff).toFixed(0)} % · ${formatPrice(p.row.average_spot_price, locale, this._currency())} / ${formatPrice(p.row.market_spot_price, locale, this._currency())}`;
+      const tip = `${when}: ${p.diff > 0 ? "+" : "−"}${Math.abs(p.diff).toFixed(0)} % · ${formatPrice(p.row.average_spot_price, locale, this._currency())} / ${formatPrice(marketReference(p.row), locale, this._currency())}`;
       return `<rect x="${i * slot + slot * 0.15}" y="${y}" width="${Math.max(slot * 0.7, 1)}" height="${Math.max(h, 0.5)}" rx="1" class="${p.diff > 0 ? "bad" : "good"}"><title>${escapeHtml(tip)}</title></rect>`;
     }).join("");
     return `<div class="section"><div class="section-head">${escapeHtml(texts.history)}<span class="hint">± ${top.toFixed(0)} %</span></div>` +
@@ -677,12 +687,15 @@ class ElectricitySunburstCard extends HTMLElement {
     const rows = this._compare.map(({ period, total }) => {
       const diff = spotDifference(total);
       const yours = total.average_spot_price == null ? "–" : formatPrice(total.average_spot_price, locale, currency);
-      const market = total.market_spot_price == null ? "–" : formatPrice(total.market_spot_price, locale, currency);
+      const reference = marketReference(total);
+      const market = reference == null ? "–" : formatPrice(reference, locale, currency);
+      const plain = total.market_spot_price == null ? "" : formatPrice(total.market_spot_price, locale, currency);
       const badge = diff == null ? "" : `<span class="badge ${diff <= 0 ? "good" : "bad"}">${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(0)} %</span>`;
-      return `<div class="crow"><span>${escapeHtml(texts.current[period])}</span><span class="num">${escapeHtml(yours)}</span><span class="num muted">${escapeHtml(market)}</span>${badge}</div>`;
+      return `<div class="crow"><span>${escapeHtml(texts.current[period])}</span><span class="num">${escapeHtml(yours)}</span><span class="num muted">${escapeHtml(market)}</span><span class="num faint">${escapeHtml(plain)}</span>${badge}</div>`;
     }).join("");
     return `<div class="section"><div class="section-head">${escapeHtml(texts.compare)}</div>` +
-      `<div class="crow head"><span></span><span class="num">${escapeHtml(texts.yours)}</span><span class="num">${escapeHtml(texts.market)}</span><span></span></div>${rows}</div>`;
+      `<div class="crow head"><span></span><span class="num">${escapeHtml(texts.yours)}</span><span class="num">${escapeHtml(texts.market)}</span><span class="num">${escapeHtml(texts.plain)}</span><span></span></div>${rows}` +
+      `<div class="footnote">${escapeHtml(texts.weightedNote)}</div></div>`;
   }
 
   /** An index for a node, used by the click and hover handlers. */
@@ -882,10 +895,12 @@ const STYLE = `
   .history .axis { stroke: var(--divider-color, rgba(127,127,127,0.3)); stroke-width: 1; }
   .history rect.good { fill: var(--success-color, #43a047); }
   .history rect.bad { fill: var(--error-color, #e53935); }
-  .crow { display: grid; grid-template-columns: 1fr auto auto 56px; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--divider-color, rgba(127,127,127,0.15)); font-size: 14px; }
+  .crow { display: grid; grid-template-columns: 1fr auto auto auto 56px; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--divider-color, rgba(127,127,127,0.15)); font-size: 14px; }
   .crow.head { font-size: 12px; color: var(--secondary-text-color); border-bottom: 0; padding-bottom: 0; }
   .crow .num { text-align: right; font-variant-numeric: tabular-nums; }
   .crow .muted { color: var(--secondary-text-color); }
+  .crow .faint { color: var(--secondary-text-color); opacity: 0.6; font-size: 12px; }
+  .footnote { font-size: 12px; color: var(--secondary-text-color); margin-top: 6px; line-height: 1.4; }
   .badge { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   .center-cost { font-size: 13px; fill: var(--secondary-text-color); text-anchor: middle; }
   .card-header { margin: 0; padding: 12px 16px 0; font-size: var(--ha-card-header-font-size, 20px); font-weight: var(--ha-font-weight-normal, 400); }

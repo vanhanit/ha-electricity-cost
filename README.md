@@ -253,7 +253,12 @@ chart: both
   The table under it compares today, this week, this month and this year,
   so you can see whether moving consumption to cheap hours pays off.
 
-Prices of the comparison are spot prices without VAT. `compare: false`
+The average is each day's average spot price weighted by your import that
+day. A plain average of all hours would make a year look worse than it was:
+most energy is used in winter, when every hour is dear, so well-timed use
+can be below the average every month and still above the plain average of
+the year. The plain average is shown beside it. Prices of the comparison
+are spot prices without VAT. `compare: false`
 hides the table. Devices are the energy dashboard's individual devices
 with an energy sensor (`stat_consumption`); `exclude` takes energy
 sensors in this mode. The card asks for new numbers every five minutes.
