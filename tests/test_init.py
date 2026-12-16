@@ -130,6 +130,14 @@ async def test_summary_and_prices_actions(
         total["market_spot_price"], abs=1e-4
     )
     assert all("market_spot_price_day_weighted" in row for row in result["rows"])
+    assert set(total["devices_spot"]) == set(total["devices_cost"])
+    for spot in total["devices_spot"].values():
+        assert set(spot) == {
+            "kwh",
+            "average_spot_price",
+            "market_spot_price_day_weighted",
+        }
+    assert "untracked_spot" in total
 
     month = await hass.services.async_call(
         DOMAIN,

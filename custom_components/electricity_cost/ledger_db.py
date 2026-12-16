@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import fields
-from datetime import datetime
+from datetime import datetime, tzinfo
 from pathlib import Path
 import sqlite3
 
@@ -20,7 +20,7 @@ from .domain.battery import BatteryState
 from .domain.flows import Flows, Meters
 from .domain.intervals import ensure_utc
 from .domain.ledger import IntervalRecord
-from .domain.summary import Summary
+from .domain.summary import SpotComparison, Summary, day_average_spots
 
 SCHEMA_VERSION = 1
 _METER_FIELDS = [f.name for f in fields(Meters)]
@@ -256,6 +256,55 @@ class LedgerDatabase:
                 (_key(start), _key(end)),
             ).fetchall()
         return [(datetime.fromisoformat(r[0]), r[1], r[2]) for r in rows]
+
+    def consumer_spot(
+        self, start: datetime, end: datetime, tz: tzinfo
+    ) -> dict[str | None, SpotComparison]:
+        """Spot price per device in ``[start, end)``, against the day average.
+
+        A device's energy in an interval is its cost over the interval's
+        house price. The key None holds what no device measured.
+        """
+        params = (_key(start), _key(end))
+        result: dict[str | None, SpotComparison] = {}
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT start, spot_excl_vat FROM intervals "
+                "WHERE start >= ? AND start < ?",
+                params,
+            ).fetchall()
+            averages = day_average_spots(
+                ((r[0], datetime.fromisoformat(r[0]), r[1]) for r in rows), tz
+            )
+            conn.execute(
+                "CREATE TEMP TABLE day_spot (start TEXT PRIMARY KEY, average REAL)"
+            )
+            try:
+                conn.executemany("INSERT INTO day_spot VALUES (?, ?)", averages.items())
+                queries = (
+                    "SELECT d.device AS device, "
+                    "SUM(d.cost / i.house_price) AS kwh, "
+                    "SUM(d.cost / i.house_price * i.spot_excl_vat) AS spot_kwh, "
+                    "SUM(d.cost / i.house_price * a.average) AS reference_kwh "
+                    "FROM device_costs d JOIN intervals i ON i.start = d.start "
+                    "JOIN day_spot a ON a.start = d.start "
+                    "WHERE d.start >= ? AND d.start < ? AND i.house_price != 0 "
+                    "GROUP BY d.device",
+                    "SELECT NULL AS device, SUM(i.untracked_kwh) AS kwh, "
+                    "SUM(i.untracked_kwh * i.spot_excl_vat) AS spot_kwh, "
+                    "SUM(i.untracked_kwh * a.average) AS reference_kwh "
+                    "FROM intervals i JOIN day_spot a ON a.start = i.start "
+                    "WHERE i.start >= ? AND i.start < ?",
+                )
+                for query in queries:
+                    for row in conn.execute(query, params):
+                        if row["kwh"] is not None:
+                            result[row["device"]] = SpotComparison(
+                                row["kwh"], row["spot_kwh"], row["reference_kwh"]
+                            )
+            finally:
+                conn.execute("DROP TABLE day_spot")
+        return result
 
     def hourly_sums(
         self, start: datetime, columns: dict[str, str]

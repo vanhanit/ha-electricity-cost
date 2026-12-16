@@ -96,3 +96,27 @@ test("the day-weighted average is the yardstick when there is one", async () => 
   assert.equal(marketReference({ market_spot_price: 0.05, market_spot_price_day_weighted: null }), 0.05);
   assert.equal(marketReference(null), null);
 });
+
+test("spot against the average per area, device, part and the untracked rest", async () => {
+  const { spotOf } = await import("../../custom_components/electricity_cost/frontend/electricity-sunburst-card.js");
+  const kwh = { "sensor.a_e": 4, "sensor.b_e": 4, "sensor.fridge_e": 2 };
+  const spot = (k, s, r) => ({ kwh: k, average_spot_price: s, market_spot_price_day_weighted: r });
+  const total = {
+    load_kwh: 12, imported_kwh: 12, energy_cost: 2, average_spot_price: 0.07, market_spot_price: 0.08,
+    market_spot_price_day_weighted: 0.1,
+    devices_spot: { "sensor.a_e": spot(4, 0.05, 0.1), "sensor.b_e": spot(4, 0.07, 0.1), "sensor.fridge_e": spot(2, 0.1, 0.1) },
+    untracked_spot: spot(2, 0.12, 0.1),
+  };
+  const root = buildTree(hass, prefs, { group_by_area: true }, texts, energyMeasure(kwh, {}, total));
+  const home = root.children.find((n) => n.name === "Hemma");
+  const heat = home.children[0];
+  // The sum sensor has no ledger entry: its parts make it.
+  assert.ok(Math.abs(spotOf(heat.spot).yours - 0.06) < 1e-9);
+  assert.ok(Math.abs(spotOf(heat.spot).diff + 40) < 1e-9);
+  assert.ok(Math.abs(spotOf(home.spot).yours - 0.06) < 1e-9);
+  const kitchen = root.children.find((n) => n.name === "Kök");
+  assert.equal(spotOf(kitchen.spot).diff, 0);
+  assert.ok(Math.abs(spotOf(root.children.find((n) => n.untracked).spot).diff - 20) < 1e-9);
+  assert.ok(Math.abs(spotOf(root.spot).diff + 30) < 1e-9);
+  assert.equal(spotOf(null), null);
+});

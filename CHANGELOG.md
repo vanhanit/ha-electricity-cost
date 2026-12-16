@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.2
+
+- `get_summary` gives the spot price per device (`devices_spot`) and for
+  the untracked rest (`untracked_spot`): the device's consumption-weighted
+  spot price and the day-weighted average for the same days.
+- The card's list in energy mode shows each area's, device's and part's
+  spot price against that average, green below and red above.
+
 ## 0.8.1
 
 - `get_summary` gives `market_spot_price_day_weighted`: the average spot

@@ -247,6 +247,9 @@ chart: both
   part. The cost per device comes from the ledger, the energy from the
   statistics of the device's energy sensor. The whole is the site's
   consumption; what the devices do not explain is untracked.
+- A column in the list with each area's, device's and part's spot price
+  against the average of the same days: which loads already run in cheap
+  hours and which could be moved. Hover for both prices.
 - *Your spot against the average*: your consumption-weighted spot price
   against the plain average spot price of the same hours, per hour, day
   or month of the period, as bars. Green below the average, red above.

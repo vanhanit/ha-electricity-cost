@@ -28,7 +28,13 @@ from .const import (
     SERVICE_GET_SUMMARY,
     SERVICE_RECALCULATE,
 )
-from .domain.summary import Period, Summary, day_weighted_spot, period_start
+from .domain.summary import (
+    Period,
+    SpotComparison,
+    Summary,
+    day_weighted_spot,
+    period_start,
+)
 from .providers.base import AuthenticationError, ProviderError
 
 ATTR_ENTRY = "config_entry_id"
@@ -84,6 +90,19 @@ def _range(call: ServiceCall) -> tuple[date, date]:
             translation_domain=DOMAIN, translation_key="end_before_start"
         )
     return start, end
+
+
+def _spot_dict(comparison: SpotComparison) -> dict[str, float | None]:
+    """Return a consumer's spot price and its day-weighted average, rounded."""
+
+    def r(value: float | None, digits: int) -> float | None:
+        return None if value is None else round(value, digits)
+
+    return {
+        "kwh": r(comparison.kwh, 3),
+        "average_spot_price": r(comparison.average_spot, 5),
+        "market_spot_price_day_weighted": r(comparison.reference, 5),
+    }
 
 
 def summary_dict(summary: Summary) -> dict[str, Any]:
@@ -195,11 +214,22 @@ async def _async_summary(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
     )
     total.start = start
     total.day_weighted_spot = day_weighted_spot(points, tz)
+    consumers = await hass.async_add_executor_job(
+        db.consumer_spot, _local_start(start), _local_start(end), tz
+    )
+    totals = summary_dict(total)
+    totals["devices_spot"] = {
+        device: _spot_dict(comparison)
+        for device, comparison in consumers.items()
+        if device is not None
+    }
+    untracked = consumers.get(None)
+    totals["untracked_spot"] = _spot_dict(untracked) if untracked else None
     return {
         "site": coordinator.ledger.site,
         "period": period_name,
         "rows": rows,
-        "total": summary_dict(total),
+        "total": totals,
     }
 
 

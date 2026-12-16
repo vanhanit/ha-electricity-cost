@@ -115,3 +115,36 @@ def test_replace_range_is_one_transaction(db: LedgerDatabase) -> None:
     with pytest.raises(ValueError, match="not a number"):
         db.replace_range(START, START + timedelta(hours=1), broken)
     assert db.read(START, START + timedelta(hours=1)) == original
+
+
+def test_spot_per_consumer(db: LedgerDatabase) -> None:
+    """The heater runs in the cheap quarter, the rest when it is dear."""
+    model = PriceModel(tz=ZoneInfo("Europe/Helsinki"))
+    battery = BatteryState()
+    written = []
+    for n, (spot, heater) in enumerate(((0.05, 0.9), (0.15, 0.1))):
+        moment = START + INTERVAL * n
+        record, battery = price_interval(
+            IntervalInput(
+                Interval(moment, moment + INTERVAL),
+                spot,
+                Meters(grid_import=1.0),
+                {"sensor.heater": heater},
+            ),
+            model,
+            battery,
+        )
+        written.append(record)
+    db.write(written)
+    result = db.consumer_spot(
+        START, START + timedelta(hours=1), ZoneInfo("Europe/Helsinki")
+    )
+    heater = result["sensor.heater"]
+    assert heater.kwh == pytest.approx(1.0)
+    assert heater.average_spot == pytest.approx(0.9 * 0.05 + 0.1 * 0.15)
+    assert heater.reference == pytest.approx(0.10)
+    rest = result[None]
+    assert rest.kwh == pytest.approx(1.0)
+    assert rest.average_spot == pytest.approx(0.1 * 0.05 + 0.9 * 0.15)
+    # The temporary table is gone: a second call works.
+    assert db.consumer_spot(START, START + timedelta(hours=1), ZoneInfo("UTC"))

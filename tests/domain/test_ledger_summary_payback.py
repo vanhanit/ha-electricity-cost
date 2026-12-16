@@ -12,7 +12,9 @@ from custom_components.electricity_cost.domain.ledger import (
 from custom_components.electricity_cost.domain.payback import Investment, payback
 from custom_components.electricity_cost.domain.summary import (
     Period,
+    SpotComparison,
     Summary,
+    day_average_spots,
     day_weighted_spot,
     period_start,
     summarize,
@@ -190,3 +192,18 @@ def test_day_weighted_spot_takes_out_the_season() -> None:
     )
     assert day_weighted_spot([(winter, 0.0, 0.1)], HEL) is None
     assert day_weighted_spot([], HEL) is None
+
+
+def test_day_average_per_interval_and_consumer_comparison() -> None:
+    night = datetime(2026, 1, 15, 0, 30, tzinfo=HEL)
+    evening = datetime(2026, 1, 15, 23, 30, tzinfo=HEL)
+    next_day = datetime(2026, 1, 16, 0, 0, tzinfo=HEL)
+    averages = day_average_spots(
+        [("a", night, 0.1), ("b", evening, 0.3), ("c", next_day, 0.5)], HEL
+    )
+    assert averages == pytest.approx({"a": 0.2, "b": 0.2, "c": 0.5})
+    comparison = SpotComparison(kwh=2.0, spot_kwh=0.2, reference_kwh=0.3)
+    assert comparison.average_spot == pytest.approx(0.1)
+    assert comparison.reference == pytest.approx(0.15)
+    assert SpotComparison().average_spot is None
+    assert SpotComparison().reference is None

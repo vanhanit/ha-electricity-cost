@@ -163,6 +163,49 @@ def day_weighted_spot(
     )
 
 
+def day_average_spots(
+    points: Iterable[tuple[str, datetime, float]], tz: tzinfo
+) -> dict[str, float]:
+    """For each interval key, the plain average spot price of its local day.
+
+    ``points`` are (key, start, spot price) of intervals.
+    """
+    keys: dict[date, list[str]] = defaultdict(list)
+    sums: dict[date, float] = defaultdict(float)
+    for key, start, spot in points:
+        day = start.astimezone(tz).date()
+        keys[day].append(key)
+        sums[day] += spot
+    return {
+        key: sums[day] / len(day_keys)
+        for day, day_keys in keys.items()
+        for key in day_keys
+    }
+
+
+@dataclass(slots=True)
+class SpotComparison:
+    """The spot price one consumer paid against the day-weighted average.
+
+    Sums over intervals of the consumer's kWh, kWh times the spot price
+    and kWh times the average spot price of the interval's day.
+    """
+
+    kwh: float = 0.0
+    spot_kwh: float = 0.0
+    reference_kwh: float = 0.0
+
+    @property
+    def average_spot(self) -> float | None:
+        """Spot price weighted by the consumer's use, excl. VAT."""
+        return self.spot_kwh / self.kwh if self.kwh > 0 else None
+
+    @property
+    def reference(self) -> float | None:
+        """Daily average spot prices weighted by the consumer's use per day."""
+        return self.reference_kwh / self.kwh if self.kwh > 0 else None
+
+
 def summarize(
     records: Iterable[IntervalRecord],
     period: Period,

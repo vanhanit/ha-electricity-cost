@@ -18,7 +18,7 @@
  *   list: true                              # the list of areas and devices
  */
 
-const VERSION = "0.8.1";
+const VERSION = "0.8.2";
 const UNTRACKED = "__untracked__";
 const REST = "__rest__";
 const PALETTE = [
@@ -32,6 +32,7 @@ const TEXTS = {
     current: { day: "Idag", week: "Veckan", month: "Månaden", year: "Året" },
     week: "v.", energy: "Energi", cost: "Kostnad", fees: "varav fasta avgifter", avgPrice: "Snittpris", allIn: "allt inräknat",
     spot: "Spotpris exkl. moms", yours: "Din förbrukning", market: "Snitt", plain: "rakt snitt", weightedNote: "Snittet är dagarnas snittpris vägda med din förbrukning per dag, så att årstiden inte påverkar jämförelsen. Rakt snitt: alla timmar lika.", below: "under snittet", above: "över snittet",
+    spotVs: "Spot mot snitt", share: "Andel", spotTip: "Din spot {yours} · snitt samma dagar {reference}",
     history: "Din spot mot snittet", compare: "Jämfört med snittet", noEnergy: "Ingen förbrukning för perioden.",
   },
   en: {
@@ -40,6 +41,7 @@ const TEXTS = {
     current: { day: "Today", week: "This week", month: "This month", year: "This year" },
     week: "w.", energy: "Energy", cost: "Cost", fees: "of which fixed fees", avgPrice: "Average price", allIn: "everything included",
     spot: "Spot price excl. VAT", yours: "Your consumption", market: "Average", plain: "plain average", weightedNote: "The average is each day's average price weighted by your use that day, so the season does not sway the comparison. Plain average: every hour alike.", below: "below average", above: "above average",
+    spotVs: "Spot vs average", share: "Share", spotTip: "Your spot {yours} · average of the same days {reference}",
     history: "Your spot against the average", compare: "Compared with the average", noEnergy: "No consumption in the period.",
   },
 };
@@ -89,7 +91,12 @@ export function liveMeasure(hass, config) {
  * is the site's summary from the integration's get_summary action.
  */
 export function energyMeasure(kwh, costs, total, sourceEntity) {
+  const spots = (total && total.devices_spot) || {};
   return {
+    spot: (d) => spotSums(spots[d.stat_consumption]),
+    untrackedSpot: total ? spotSums(total.untracked_spot) : null,
+    rootSpot: total ? spotSums({ kwh: total.imported_kwh, average_spot_price: total.average_spot_price,
+      market_spot_price_day_weighted: marketReference(total) }) : null,
     key: "stat_consumption",
     value: (d) => (kwh[d.stat_consumption] == null ? null : kwh[d.stat_consumption]),
     cost: (d) => (costs[d.stat_consumption] == null ? null : costs[d.stat_consumption]),
@@ -203,6 +210,7 @@ export function buildTree(hass, prefs, config, texts, measure = liveMeasure(hass
   };
   root.children.forEach(addRest);
   if (measure.cost) addCosts(root, measure);
+  if (measure.spot) addSpots(root, measure);
 
   const minimum = config.min_watts == null ? floor : config.min_watts;
   const prune = (node) => {
@@ -234,6 +242,48 @@ function addCosts(root, measure) {
   root.cost = measure.sourceCost == null ? sum(known) : measure.sourceCost;
   const untracked = root.children.find((c) => c.untracked);
   if (untracked) untracked.cost = Math.max(root.cost - sum(known), 0);
+}
+
+/** A consumer's spot comparison from get_summary as sums that add up. */
+export function spotSums(entry) {
+  if (!entry || !(entry.kwh > 0) || entry.average_spot_price == null || entry.market_spot_price_day_weighted == null) return null;
+  return { kwh: entry.kwh, spot: entry.kwh * entry.average_spot_price, reference: entry.kwh * entry.market_spot_price_day_weighted };
+}
+
+/** Your spot price and its yardstick from sums: { yours, reference, diff % }. */
+export function spotOf(sums) {
+  if (!sums || !(sums.kwh > 0) || !sums.reference) return null;
+  const yours = sums.spot / sums.kwh;
+  const reference = sums.reference / sums.kwh;
+  return { yours, reference, diff: ((yours - reference) / Math.abs(reference)) * 100 };
+}
+
+/**
+ * Spreads the spot comparison over the tree: a device's own, else the sum
+ * of its parts; the rest of a device is its own minus its parts; an area
+ * the sum of its devices.
+ */
+function addSpots(root, measure) {
+  const add = (nodes) => {
+    const known = nodes.map((n) => n.spot).filter(Boolean);
+    if (!known.length) return null;
+    return known.reduce((a, b) => ({ kwh: a.kwh + b.kwh, spot: a.spot + b.spot, reference: a.reference + b.reference }));
+  };
+  const visit = (node) => {
+    const parts = node.children.filter((c) => !c.rest);
+    parts.forEach(visit);
+    const fromParts = add(parts);
+    const own = node.device ? measure.spot(node.device) : null;
+    node.spot = own || fromParts;
+    const rest = node.children.find((c) => c.rest);
+    if (rest && own && fromParts && own.kwh > fromParts.kwh) {
+      rest.spot = { kwh: own.kwh - fromParts.kwh, spot: own.spot - fromParts.spot, reference: own.reference - fromParts.reference };
+    }
+  };
+  root.children.filter((c) => !c.untracked).forEach(visit);
+  const untracked = root.children.find((c) => c.untracked);
+  if (untracked) untracked.spot = measure.untrackedSpot;
+  root.spot = measure.rootSpot;
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -768,6 +818,7 @@ class ElectricitySunburstCard extends HTMLElement {
   }
 
   _list(root, locale) {
+    const texts = this._texts();
     const rows = [];
     const share = (value) => (root.value > 0 ? (value / root.value) * 100 : 0);
     const money = this._energy;
@@ -778,17 +829,35 @@ class ElectricitySunburstCard extends HTMLElement {
       const color = shade(node.color, node.depth, node.rest);
       const pct = share(node.value);
       const cost = money ? `<span class="cost">${node.cost == null ? "" : escapeHtml(formatMoney(node.cost, locale, this._currency()))}</span>` : "";
+      let spot = "";
+      if (money) {
+        const own = spotOf(node.spot);
+        if (own) {
+          const price = (v) => formatPrice(v, locale, this._currency());
+          const tip = texts.spotTip.replace("{yours}", price(own.yours)).replace("{reference}", price(own.reference));
+          const sign = own.diff > 0.5 ? "+" : own.diff < -0.5 ? "−" : "±";
+          spot = `<span class="spotc ${own.diff <= 0 ? "good" : "bad"}" title="${escapeHtml(tip)}">` +
+            `<span class="p">${escapeHtml(price(own.yours).replace("/kWh", ""))}</span><b>${sign}${Math.abs(own.diff).toFixed(0)} %</b></span>`;
+        } else {
+          spot = `<span class="spotc"></span>`;
+        }
+      }
       rows.push(
         `<div class="row depth-${Math.min(depth, 3)}${money ? " money" : ""}${hidden ? " hidden" : ""}${node.entity || node.untracked || node.children.length ? " clickable" : ""}" data-node="${index}">` +
         `${toggle}<span class="dot" style="background:${color}"></span>` +
         `<span class="label">${escapeHtml(node.label || node.name)}</span>` +
-        `<span class="amount">${escapeHtml(this._amount(node, locale))}</span>${cost}` +
+        `<span class="amount">${escapeHtml(this._amount(node, locale))}</span>${cost}${spot}` +
         `<span class="pct">${pct < 1 && pct > 0 ? "<1" : Math.round(pct)} %</span>` +
         `<span class="track"><span class="fill" style="width:${Math.min(pct, 100)}%;background:${color}"></span></span></div>`,
       );
       node.children.forEach((child) => add(child, depth + 1, hidden || !open));
     };
     root.children.forEach((child) => add(child, 0, false));
+    if (money) {
+      rows.unshift(`<div class="row money head"><span></span><span></span><span class="label"></span>` +
+        `<span class="amount">${escapeHtml(texts.energy)}</span><span class="cost">${escapeHtml(texts.cost)}</span>` +
+        `<span class="spotc"><span class="long">${escapeHtml(texts.spotVs)}</span><span class="short">Spot</span></span><span class="pct">${escapeHtml(texts.share)}</span></div>`);
+    }
     const total = this._config.chart === "sunburst" || this._config.chart === "both" ? "" :
       `<div class="total"><span>${escapeHtml(root.name)}</span><span>${escapeHtml(this._amount(root, locale, true))}</span></div>`;
     return `${total}<div class="list">${rows.join("")}</div>`;
@@ -923,13 +992,23 @@ const STYLE = `
   .s-value { font-size: 10px; fill: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .total { display: flex; justify-content: space-between; margin: 12px 16px 4px; font-size: 15px; font-weight: 500; }
   .list { margin: 8px 8px 0; }
+  .list { container: list / inline-size; }
   .row {
     display: grid; grid-template-columns: 20px 12px 1fr auto 44px; grid-template-rows: auto 4px;
     align-items: center; column-gap: 8px; row-gap: 4px; padding: 7px 8px; border-radius: 10px;
   }
-  .row.money { grid-template-columns: 20px 12px 1fr auto 64px 40px; }
+  .row.money { grid-template-columns: 20px 12px 1fr auto 64px 104px 40px; }
+  .row.money.head { font-size: 11px; color: var(--secondary-text-color); padding-bottom: 0; cursor: default; }
+  .row.money.head span { font-size: 11px; font-weight: 400; color: var(--secondary-text-color); }
+  .spotc { display: flex; justify-content: flex-end; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .spotc .p { color: var(--secondary-text-color); }
+  .spotc .short { display: none; }
+  .spotc.good b { color: var(--success-color, #43a047); }
+  .spotc.bad b { color: var(--error-color, #e53935); }
+  .spotc b { font-weight: 600; min-width: 40px; text-align: right; }
+  @container list (max-width: 480px) { .row.money { grid-template-columns: 20px 12px 1fr auto 60px 46px 36px; } .spotc .p, .spotc .long { display: none; } .spotc .short { display: inline; } }
   .cost { text-align: right; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); font-size: 13px; }
-  .row.money .track { grid-column: 3 / 7; }
+  .row.money .track { grid-column: 3 / 8; }
   .row.clickable { cursor: pointer; }
   .row.clickable:hover { background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
   .row.hidden { display: none; }
