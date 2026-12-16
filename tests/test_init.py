@@ -579,6 +579,13 @@ async def test_price_forecast_continues_after_published_prices(
     assert forecast[0]["value"] == pytest.approx(buy.total_incl_vat * 100, abs=1e-3)
     spot = state(hass, "spot_price", site)
     assert spot.attributes["forecast"][0]["value"] == pytest.approx(0.08)
+    # Published hours from today on carry what was predicted for them: the
+    # prediction starts at 02:00 on 14 Dec, the prices end with 15 Dec.
+    earlier = spot.attributes["forecast_earlier"]
+    assert earlier[0]["start"] == "2026-12-14T02:00:00+02:00"
+    assert earlier[-1]["end"] == "2026-12-16T00:00:00+02:00"
+    assert len(earlier) == 46
+    assert earlier[0]["value"] == pytest.approx(0.08)
 
     prices = await hass.services.async_call(
         DOMAIN,

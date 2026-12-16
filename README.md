@@ -135,8 +135,11 @@ working, now with your real price: spot, margin, transfer and tax incl. VAT.
 
 The price sensors also have `forecast`: predicted prices for the hours
 after the last published one, in the same `start`/`end`/`value` form and
-with the same fees and VAT as `raw_today`, plus `forecast_source`. Only the
-FI area has a forecast; elsewhere the list is empty.
+with the same fees and VAT as `raw_today`, plus `forecast_source`.
+`forecast_earlier` holds what the newest prediction says about the hours
+from today's midnight that are now published, so a chart can draw the
+prediction next to the real price. Only the FI area has a forecast;
+elsewhere the lists are empty.
 
 The lists of prices are not stored in the recorder database (they are
 large and change once a day).

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- New price attribute `forecast_earlier`: the prediction for the hours
+  from today's midnight that are now published, to compare the forecast
+  with the real price.
+
 ## 0.6.1
 
 - The card is again also added to the page itself, with the same URL as

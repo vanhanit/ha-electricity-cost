@@ -23,7 +23,12 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import SPOT_STORAGE_KEY, STORAGE_VERSION
-from .domain.forecast import ForecastPrice, future_forecast, overlap_error
+from .domain.forecast import (
+    ForecastPrice,
+    earlier_forecast,
+    future_forecast,
+    overlap_error,
+)
 from .domain.intervals import INTERVAL, floor_interval, local_day_bounds
 from .domain.price_stats import day_stats
 from .providers.base import PricePoint, PriceProvider, ProviderError, is_complete_day
@@ -277,6 +282,17 @@ class SpotPriceManager:
             now or dt_util.utcnow(),
         )
 
+    def earlier_forecast(self, start: datetime) -> list[ForecastPrice]:
+        """Return the newest prediction for published prices from ``start``."""
+        if self.forecaster is None:
+            return []
+        return earlier_forecast(
+            self._predicted,
+            self.forecaster.resolution,
+            start,
+            self.store.last_end(self.area),
+        )
+
     def forecast_quality(self) -> dict[str, Any]:
         """How far the prediction was off where prices are now published."""
         if self.forecaster is None or not self._predicted:
@@ -357,18 +373,24 @@ class SpotPriceManager:
             now,
             digits,
         )
-        forecast = [
-            {
-                "start": dt_util.as_local(f.start)
-                if datetimes
-                else dt_util.as_local(f.start).isoformat(),
-                "end": dt_util.as_local(f.end)
-                if datetimes
-                else dt_util.as_local(f.end).isoformat(),
-                "value": round(vat_and_fees(f.start, f.eur_per_kwh) * scale, digits),
-            }
-            for f in self.forecast()
-        ]
+
+        def listed(prices: list[ForecastPrice]) -> list[dict[str, Any]]:
+            return [
+                {
+                    "start": dt_util.as_local(f.start)
+                    if datetimes
+                    else dt_util.as_local(f.start).isoformat(),
+                    "end": dt_util.as_local(f.end)
+                    if datetimes
+                    else dt_util.as_local(f.end).isoformat(),
+                    "value": round(
+                        vat_and_fees(f.start, f.eur_per_kwh) * scale, digits
+                    ),
+                }
+                for f in prices
+            ]
+
+        midnight = dt_util.start_of_local_day(now)
         return {
             **stats,
             "raw_today": raw_today,
@@ -376,6 +398,7 @@ class SpotPriceManager:
             "today": [item["value"] for item in raw_today],
             "tomorrow": [item["value"] for item in raw_tomorrow],
             "tomorrow_valid": self.has_day(tomorrow),
-            "forecast": forecast,
+            "forecast": listed(self.forecast()),
+            "forecast_earlier": listed(self.earlier_forecast(midnight)),
             "forecast_source": self.forecaster.name if self.forecaster else None,
         }

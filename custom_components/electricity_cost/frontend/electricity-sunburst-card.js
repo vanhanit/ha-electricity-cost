@@ -18,7 +18,7 @@
  *   list: true                              # the list of areas and devices
  */
 
-const VERSION = "0.6.1";
+const VERSION = "0.7.0";
 const UNTRACKED = "__untracked__";
 const REST = "__rest__";
 const PALETTE = [

@@ -50,6 +50,30 @@ def future_forecast(
     return result
 
 
+def earlier_forecast(
+    predicted: Sequence[PricePoint],
+    resolution: timedelta,
+    start: datetime,
+    known_until: datetime | None,
+) -> list[ForecastPrice]:
+    """Return what was predicted for ``[start, known_until)``.
+
+    These are hours that now have published prices, so a chart can show
+    the prediction next to what the price turned out to be. An hour that
+    is only partly published ends where the published prices end.
+    """
+    if known_until is None:
+        return []
+    start, known_until = ensure_utc(start), ensure_utc(known_until)
+    result = []
+    for point in predicted:
+        begin, end = point.start, min(point.start + resolution, known_until)
+        if begin < start or begin >= known_until:
+            continue
+        result.append(ForecastPrice(begin, end, point.eur_per_kwh))
+    return result
+
+
 def overlap_error(
     predicted: Sequence[PricePoint],
     resolution: timedelta,

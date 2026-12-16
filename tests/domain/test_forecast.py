@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.electricity_cost.domain.forecast import (
+    earlier_forecast,
     future_forecast,
     overlap_error,
 )
@@ -45,3 +46,15 @@ def test_overlap_error_compares_full_hours_only() -> None:
     assert hours == 1  # the second hour has only two quarters
     assert error == pytest.approx(0.01)
     assert overlap_error(predicted, HOUR, []) == (0, None)
+
+
+def test_earlier_forecast_covers_published_hours_from_start() -> None:
+    known_until = START + timedelta(hours=10, minutes=30)
+    result = earlier_forecast(hourly(24), HOUR, START + 2 * HOUR, known_until)
+    assert result[0].start == START + 2 * HOUR
+    assert result[0].eur_per_kwh == pytest.approx(0.052)
+    # Hour 10 is half published: its prediction ends with the published prices.
+    assert result[-1].start == START + 10 * HOUR
+    assert result[-1].end == known_until
+    assert len(result) == 9
+    assert earlier_forecast(hourly(24), HOUR, START, None) == []

@@ -31,7 +31,9 @@ EUR_KWH = "EUR/kWh"
 CENTS_KWH = "c/kWh"
 # Price lists of today, tomorrow and the forecast: shown, but too big for the
 # database.
-PRICE_LISTS = frozenset({"raw_today", "raw_tomorrow", "today", "tomorrow", "forecast"})
+PRICE_LISTS = frozenset(
+    {"raw_today", "raw_tomorrow", "today", "tomorrow", "forecast", "forecast_earlier"}
+)
 PARALLEL_UPDATES = 0
 
 
