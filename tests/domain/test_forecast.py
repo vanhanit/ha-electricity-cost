@@ -3,8 +3,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.electricity_cost.domain.forecast import (
-    earlier_forecast,
+    LockedPrediction,
     future_forecast,
+    lock_predictions,
+    locked_forecast,
     overlap_error,
 )
 from custom_components.electricity_cost.domain.intervals import INTERVAL
@@ -48,13 +50,48 @@ def test_overlap_error_compares_full_hours_only() -> None:
     assert overlap_error(predicted, HOUR, []) == (0, None)
 
 
-def test_earlier_forecast_covers_published_hours_from_start() -> None:
+def test_prediction_is_locked_when_the_price_is_published() -> None:
+    """An hour keeps the last prediction fetched before it was published."""
+    locked: dict[datetime, LockedPrediction] = {}
+    keep = timedelta(days=62)
+    published_until = START + 10 * HOUR
+    morning = START - 2 * HOUR
+    assert lock_predictions(locked, hourly(24), published_until, morning, keep)
+    assert min(locked) == published_until  # published hours are left alone
+    assert locked[START + 12 * HOUR].eur_per_kwh == pytest.approx(0.062)
+    assert locked[START + 12 * HOUR].predicted_at == morning
+
+    # A newer prediction updates the open hours ...
+    noon = START - HOUR
+    assert lock_predictions(locked, hourly(24, 0.07), published_until, noon, keep)
+    assert locked[START + 12 * HOUR].eur_per_kwh == pytest.approx(0.082)
+    assert locked[START + 12 * HOUR].predicted_at == noon
+    # ... until they are published: then later reworks change nothing.
+    published_until = START + 24 * HOUR
+    later = START + 30 * HOUR
+    assert not lock_predictions(locked, hourly(24, 0.09), published_until, later, keep)
+    assert locked[START + 12 * HOUR].eur_per_kwh == pytest.approx(0.082)
+
+    # Without published prices nothing is known to be open.
+    assert not lock_predictions({}, hourly(24), None, morning, keep)
+    # Old predictions are dropped.
+    dropped = START + keep + 13 * HOUR
+    assert lock_predictions(locked, [], published_until, dropped, keep)
+    assert min(locked) == START + 13 * HOUR
+
+
+def test_locked_forecast_covers_published_hours_from_start() -> None:
+    made = START - HOUR
+    locked = {
+        START + n * HOUR: LockedPrediction(0.05 + n / 1000, made) for n in range(24)
+    }
     known_until = START + timedelta(hours=10, minutes=30)
-    result = earlier_forecast(hourly(24), HOUR, START + 2 * HOUR, known_until)
+    result = locked_forecast(locked, HOUR, START + 2 * HOUR, known_until)
     assert result[0].start == START + 2 * HOUR
     assert result[0].eur_per_kwh == pytest.approx(0.052)
+    assert result[0].predicted_at == made
     # Hour 10 is half published: its prediction ends with the published prices.
     assert result[-1].start == START + 10 * HOUR
     assert result[-1].end == known_until
     assert len(result) == 9
-    assert earlier_forecast(hourly(24), HOUR, START, None) == []
+    assert locked_forecast(locked, HOUR, START, None) == []

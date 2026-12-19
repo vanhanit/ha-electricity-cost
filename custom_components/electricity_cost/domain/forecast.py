@@ -23,6 +23,77 @@ class ForecastPrice:
     start: datetime
     end: datetime
     eur_per_kwh: float
+    predicted_at: datetime | None = None
+    """When the prediction was fetched, for locked predictions."""
+
+
+@dataclass(frozen=True, slots=True)
+class LockedPrediction:
+    """The last prediction of an hour made before its price was published."""
+
+    eur_per_kwh: float
+    predicted_at: datetime
+
+
+def lock_predictions(
+    locked: dict[datetime, LockedPrediction],
+    predicted: Sequence[PricePoint],
+    known_until: datetime | None,
+    fetched_at: datetime,
+    keep: timedelta,
+) -> bool:
+    """Record the newest prediction of every hour that is not published yet.
+
+    The model predicts each hour again several times a day, and keeps
+    changing hours after the fact, once the real weather is known. To
+    compare the forecast with what the price became, an hour's prediction
+    is frozen when its price is published: the value kept is the last one
+    fetched before that. Without published prices nothing is recorded, as
+    it is not known which hours are still open. Predictions older than
+    ``keep`` are dropped. Return whether ``locked`` changed.
+    """
+    fetched_at = ensure_utc(fetched_at)
+    changed = False
+    if known_until is not None:
+        known_until = ensure_utc(known_until)
+        for point in predicted:
+            start = ensure_utc(point.start)
+            if start < known_until or start < fetched_at - timedelta(hours=1):
+                continue
+            previous = locked.get(start)
+            if previous is None or previous.eur_per_kwh != point.eur_per_kwh:
+                locked[start] = LockedPrediction(point.eur_per_kwh, fetched_at)
+                changed = True
+    for start in [s for s in locked if s < fetched_at - keep]:
+        del locked[start]
+        changed = True
+    return changed
+
+
+def locked_forecast(
+    locked: dict[datetime, LockedPrediction],
+    resolution: timedelta,
+    start: datetime,
+    known_until: datetime | None,
+) -> list[ForecastPrice]:
+    """Return the locked predictions of the published hours from ``start``.
+
+    An hour that is only partly published ends where the published prices
+    end.
+    """
+    if known_until is None:
+        return []
+    start, known_until = ensure_utc(start), ensure_utc(known_until)
+    return [
+        ForecastPrice(
+            begin,
+            min(begin + resolution, known_until),
+            locked[begin].eur_per_kwh,
+            locked[begin].predicted_at,
+        )
+        for begin in sorted(locked)
+        if start <= begin < known_until
+    ]
 
 
 def future_forecast(
@@ -47,30 +118,6 @@ def future_forecast(
         if known_until is not None and start < known_until:
             start = ensure_utc(known_until)
         result.append(ForecastPrice(start, end, point.eur_per_kwh))
-    return result
-
-
-def earlier_forecast(
-    predicted: Sequence[PricePoint],
-    resolution: timedelta,
-    start: datetime,
-    known_until: datetime | None,
-) -> list[ForecastPrice]:
-    """Return what was predicted for ``[start, known_until)``.
-
-    These are hours that now have published prices, so a chart can show
-    the prediction next to what the price turned out to be. An hour that
-    is only partly published ends where the published prices end.
-    """
-    if known_until is None:
-        return []
-    start, known_until = ensure_utc(start), ensure_utc(known_until)
-    result = []
-    for point in predicted:
-        begin, end = point.start, min(point.start + resolution, known_until)
-        if begin < start or begin >= known_until:
-            continue
-        result.append(ForecastPrice(begin, end, point.eur_per_kwh))
     return result
 
 

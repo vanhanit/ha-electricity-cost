@@ -23,6 +23,8 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 from custom_components.electricity_cost import changed_from
 from custom_components.electricity_cost.config_flow import default_subentries
 from custom_components.electricity_cost.const import DOMAIN, SUBENTRY_GRID
+from custom_components.electricity_cost.domain.intervals import INTERVAL
+from custom_components.electricity_cost.providers.base import PricePoint
 
 from .conftest import NOW, FakeMeters, FakeProvider
 
@@ -595,13 +597,9 @@ async def test_price_forecast_continues_after_published_prices(
     assert forecast[0]["value"] == pytest.approx(buy.total_incl_vat * 100, abs=1e-3)
     spot = state(hass, "spot_price", site)
     assert spot.attributes["forecast"][0]["value"] == pytest.approx(0.08)
-    # Published hours from today on carry what was predicted for them: the
-    # prediction starts at 02:00 on 14 Dec, the prices end with 15 Dec.
-    earlier = spot.attributes["forecast_earlier"]
-    assert earlier[0]["start"] == "2026-12-14T02:00:00+02:00"
-    assert earlier[-1]["end"] == "2026-12-16T00:00:00+02:00"
-    assert len(earlier) == 46
-    assert earlier[0]["value"] == pytest.approx(0.08)
+    # Today's and tomorrow's prices were published before the prediction was
+    # fetched: nothing was predicted for them in time.
+    assert spot.attributes["forecast_earlier"] == []
 
     prices = await hass.services.async_call(
         DOMAIN,
@@ -622,3 +620,27 @@ async def test_price_forecast_continues_after_published_prices(
         return_response=True,
     )
     assert "forecast" not in plain
+
+    # 16 Dec gets published; a newer prediction reworks the past hours.
+    manager = site.runtime_data.prices
+    start = datetime(2026, 12, 15, 22, tzinfo=UTC)
+    manager.store.merge(
+        "FI", [PricePoint(start + INTERVAL * n, 0.10) for n in range(96)]
+    )
+    fake_forecaster.price = 0.20
+    await manager.async_refresh_forecast()
+    await hass.async_block_till_done()
+    earlier = state(hass, "spot_price", site).attributes["forecast_earlier"]
+    # The hours of 16 Dec keep the 8 c predicted before they were published.
+    assert earlier[0]["start"] == "2026-12-16T00:00:00+02:00"
+    assert earlier[-1]["end"] == "2026-12-17T00:00:00+02:00"
+    assert len(earlier) == 24
+    assert [item["value"] for item in earlier] == pytest.approx([0.08] * 24)
+    assert "predicted_at" in earlier[0]
+    # The open hours follow the newest prediction.
+    assert state(hass, "spot_price", site).attributes["forecast"][0]["value"] == (
+        pytest.approx(0.20)
+    )
+    quality = manager.forecast_quality()
+    assert quality["hours_compared"] == 24
+    assert quality["mean_abs_error"] == pytest.approx(0.02)

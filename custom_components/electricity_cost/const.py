@@ -66,6 +66,7 @@ DEFAULT_TAX_FI: Final = [
 
 STORAGE_VERSION: Final = 1
 SPOT_STORAGE_KEY: Final = "electricity_cost.spot_prices"
+FORECAST_STORAGE_KEY: Final = "electricity_cost.forecast_locked"
 STATISTICS_SOURCE: Final = DOMAIN
 
 SERVICE_RECALCULATE: Final = "recalculate"

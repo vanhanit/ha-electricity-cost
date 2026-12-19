@@ -22,11 +22,13 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import SPOT_STORAGE_KEY, STORAGE_VERSION
+from .const import FORECAST_STORAGE_KEY, SPOT_STORAGE_KEY, STORAGE_VERSION
 from .domain.forecast import (
     ForecastPrice,
-    earlier_forecast,
+    LockedPrediction,
     future_forecast,
+    lock_predictions,
+    locked_forecast,
     overlap_error,
 )
 from .domain.intervals import INTERVAL, floor_interval, local_day_bounds
@@ -38,8 +40,11 @@ from .providers.schedule import next_fetch
 
 _LOGGER = logging.getLogger(__name__)
 SAVE_DELAY = 10
-# The prediction is published several times a day.
-FORECAST_REFRESH = timedelta(hours=3)
+# The prediction is published about five times a day; fetching often keeps
+# the nearest hours on the newest prediction before they are locked.
+FORECAST_REFRESH = timedelta(minutes=30)
+# How long locked predictions are kept, to compare with published prices.
+FORECAST_KEEP = timedelta(days=62)
 FORECAST_AREAS = frozenset({"FI"})
 
 
@@ -138,6 +143,15 @@ class SpotPriceManager:
             NordpoolPredictFiProvider(session) if area in FORECAST_AREAS else None
         )
         self._predicted: list[PricePoint] = []
+        self._locked: dict[datetime, LockedPrediction] = {}
+        self._locked_store: Store[dict[str, list[Any]]] = Store(
+            hass,
+            STORAGE_VERSION,
+            f"{FORECAST_STORAGE_KEY}_{area.lower()}",
+            private=False,
+            atomic_writes=True,
+        )
+        self._locked_loaded = False
         self.forecast_error: str | None = None
         self.forecast_updated: datetime | None = None
         self._unsub_forecast: CALLBACK_TYPE | None = None
@@ -251,13 +265,42 @@ class SpotPriceManager:
             return
         self.forecast_error = None
         self.forecast_updated = now or dt_util.utcnow()
-        if predicted != self._predicted:
+        await self._async_load_locked()
+        locked = lock_predictions(
+            self._locked,
+            predicted,
+            self.store.last_end(self.area),
+            self.forecast_updated,
+            FORECAST_KEEP,
+        )
+        if locked:
+            self._locked_store.async_delay_save(self._locked_data, SAVE_DELAY)
+        if predicted != self._predicted or locked:
             self._predicted = predicted
             self._notify()
 
+    async def _async_load_locked(self) -> None:
+        """Read the locked predictions once."""
+        if self._locked_loaded:
+            return
+        data = await self._locked_store.async_load() or {}
+        self._locked = {
+            datetime.fromisoformat(start): LockedPrediction(
+                float(value), datetime.fromisoformat(made)
+            )
+            for start, (value, made) in data.items()
+        }
+        self._locked_loaded = True
+
+    def _locked_data(self) -> dict[str, list[Any]]:
+        return {
+            start.isoformat(): [p.eur_per_kwh, p.predicted_at.isoformat()]
+            for start, p in sorted(self._locked.items())
+        }
+
     @callback
     def async_start_forecast(self) -> None:
-        """Fetch the prediction now and every few hours."""
+        """Fetch the prediction now and every half hour."""
         if self.forecaster is None or self._unsub_forecast is not None:
             return
 
@@ -283,24 +326,28 @@ class SpotPriceManager:
         )
 
     def earlier_forecast(self, start: datetime) -> list[ForecastPrice]:
-        """Return the newest prediction for published prices from ``start``."""
+        """Return the locked predictions of published prices from ``start``.
+
+        Each hour holds the last prediction made before its price was
+        published, not the model's later rework of it.
+        """
         if self.forecaster is None:
             return []
-        return earlier_forecast(
-            self._predicted,
+        return locked_forecast(
+            self._locked,
             self.forecaster.resolution,
             start,
             self.store.last_end(self.area),
         )
 
     def forecast_quality(self) -> dict[str, Any]:
-        """How far the prediction was off where prices are now published."""
-        if self.forecaster is None or not self._predicted:
+        """How far the locked predictions were off from the published prices."""
+        if self.forecaster is None or not self._locked:
             return {"hours_compared": 0, "mean_abs_error": None}
-        start = self._predicted[0].start
-        end = self._predicted[-1].start + self.forecaster.resolution
+        start = min(self._locked)
+        end = max(self._locked) + self.forecaster.resolution
         hours, error = overlap_error(
-            self._predicted,
+            [PricePoint(s, p.eur_per_kwh) for s, p in sorted(self._locked.items())],
             self.forecaster.resolution,
             self.store.range(self.area, start, end),
         )
@@ -385,6 +432,11 @@ class SpotPriceManager:
                     else dt_util.as_local(f.end).isoformat(),
                     "value": round(
                         vat_and_fees(f.start, f.eur_per_kwh) * scale, digits
+                    ),
+                    **(
+                        {"predicted_at": dt_util.as_local(f.predicted_at).isoformat()}
+                        if f.predicted_at
+                        else {}
                     ),
                 }
                 for f in prices

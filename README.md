@@ -323,12 +323,22 @@ For the FI area the integration reads the prediction of
 [Nordpool Predict FI](https://github.com/vividfog/nordpool-predict-fi)
 (MIT), an open machine learning model that predicts the Finnish day-ahead
 price from wind, weather, nuclear and transmission forecasts about a week
-ahead. It is fetched every three hours from
-`https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/main/deploy/prediction.json`.
-The model gives c/kWh incl. 25.5 % VAT; the VAT is taken off so it can be
-priced like a real spot price. A prediction never replaces a published
-price. Diagnostics show how far the prediction was off on hours that are
-now published.
+ahead. It is fetched every half hour from
+`https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/main/deploy/prediction.json`;
+the model is run about five times a day, so the nearest hours always follow
+its newest run. The model gives c/kWh incl. 25.5 % VAT; the VAT is taken
+off so it can be priced like a real spot price. A prediction never replaces
+a published price.
+
+The model keeps reworking hours after the fact, once the real weather is
+known, so its own file is no record of what it predicted. The integration
+locks each hour instead: an hour keeps the last prediction fetched before
+its price was published, with the time it was fetched. These locked
+predictions are kept for 62 days in Home Assistant's storage. The price
+sensors list them from today's midnight on as `forecast_earlier` (each with
+`predicted_at`), and diagnostics show how far they were off from the
+published prices. Hours published before the integration fetched a
+prediction for them have none.
 
 ## ENTSO-E token
 

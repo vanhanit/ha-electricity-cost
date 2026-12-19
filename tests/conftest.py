@@ -50,11 +50,12 @@ class FakeForecaster:
 
     def __init__(self, *_: Any, **__: Any) -> None:
         self.calls = 0
+        self.price = 0.08
 
     async def async_fetch_forecast(self) -> list[PricePoint]:
         self.calls += 1
         start = datetime(2026, 12, 14, tzinfo=UTC)
-        return [PricePoint(start + timedelta(hours=n), 0.08) for n in range(96)]
+        return [PricePoint(start + timedelta(hours=n), self.price) for n in range(96)]
 
 
 @pytest.fixture

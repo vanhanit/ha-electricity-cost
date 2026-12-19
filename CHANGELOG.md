@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- The prediction is fetched every half hour instead of every three hours,
+  so the nearest hours follow the model's newest run.
+- `forecast_earlier` is now locked: each hour keeps the last prediction
+  fetched before its price was published, with `predicted_at`, instead of
+  the model's later rework of past hours. Locked predictions are stored
+  for 62 days, and the forecast error in diagnostics is measured on them.
+
 ## 0.8.2
 
 - `get_summary` gives the spot price per device (`devices_spot`) and for
