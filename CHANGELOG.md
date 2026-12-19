@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+- New action `backfill_forecast`: fills in locked predictions for past
+  hours from the forecast model's git history, using for each hour the run
+  published just before its day-ahead auction closed.
+
 ## 0.9.0
 
 - The prediction is fetched every half hour instead of every three hours,

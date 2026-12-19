@@ -64,3 +64,18 @@ backfill_prices:
     end:
       selector:
         date:
+
+backfill_forecast:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: electricity_cost
+    days:
+      default: 62
+      selector:
+        number:
+          min: 1
+          max: 62
+          mode: box

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from ..providers.base import PricePoint
 from .intervals import INTERVAL, ensure_utc
@@ -33,6 +34,38 @@ class LockedPrediction:
 
     eur_per_kwh: float
     predicted_at: datetime
+
+
+# Nord Pool's day-ahead auction closes at noon market time (CET) on the day
+# before delivery; the prices are published soon after.
+MARKET_TZ = ZoneInfo("Europe/Brussels")
+AUCTION_CLOSE = time(12, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastVersion:
+    """One published run of the prediction model."""
+
+    published_at: datetime
+    ref: str
+    """Where to fetch it, e.g. a git commit."""
+
+
+def auction_close(hour: datetime) -> datetime:
+    """When the day-ahead auction for ``hour`` closed (noon CET the day before)."""
+    delivery_day = ensure_utc(hour).astimezone(MARKET_TZ).date()
+    return datetime.combine(
+        delivery_day - timedelta(days=1), AUCTION_CLOSE, tzinfo=MARKET_TZ
+    ).astimezone(UTC)
+
+
+def version_before(
+    versions: Sequence[ForecastVersion], deadline: datetime
+) -> ForecastVersion | None:
+    """Return the newest version published before ``deadline``."""
+    deadline = ensure_utc(deadline)
+    earlier = [v for v in versions if ensure_utc(v.published_at) < deadline]
+    return max(earlier, key=lambda v: v.published_at, default=None)
 
 
 def lock_predictions(

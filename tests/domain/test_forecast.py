@@ -3,11 +3,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.electricity_cost.domain.forecast import (
+    ForecastVersion,
     LockedPrediction,
+    auction_close,
     future_forecast,
     lock_predictions,
     locked_forecast,
     overlap_error,
+    version_before,
 )
 from custom_components.electricity_cost.domain.intervals import INTERVAL
 from custom_components.electricity_cost.providers.base import PricePoint
@@ -95,3 +98,26 @@ def test_locked_forecast_covers_published_hours_from_start() -> None:
     assert result[-1].end == known_until
     assert len(result) == 9
     assert locked_forecast(locked, HOUR, START, None) == []
+
+
+def test_auction_closes_at_noon_cet_the_day_before_delivery() -> None:
+    # 00:00 Helsinki on 20 Dec is still 19 Dec in CET: auctioned on 18 Dec.
+    assert auction_close(datetime(2026, 12, 19, 22, tzinfo=UTC)) == datetime(
+        2026, 12, 18, 11, tzinfo=UTC
+    )
+    assert auction_close(datetime(2026, 12, 19, 23, tzinfo=UTC)) == datetime(
+        2026, 12, 19, 11, tzinfo=UTC
+    )
+    # Summer time: noon CEST is 10:00 UTC.
+    assert auction_close(datetime(2026, 7, 1, 12, tzinfo=UTC)) == datetime(
+        2026, 6, 30, 10, tzinfo=UTC
+    )
+
+
+def test_version_before_takes_the_newest_earlier_run() -> None:
+    runs = [
+        ForecastVersion(START + timedelta(hours=h), f"r{h}") for h in (3, 9, 12, 15)
+    ]
+    assert version_before(runs, START + timedelta(hours=11)) == runs[1]
+    assert version_before(runs, START + timedelta(hours=12)) == runs[1]
+    assert version_before(runs, START) is None

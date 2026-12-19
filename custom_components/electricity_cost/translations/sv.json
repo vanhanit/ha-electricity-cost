@@ -433,6 +433,9 @@
     },
     "no_history_source": {
       "message": "Det finns ingen öppen priskälla för detta elområde. Lägg till en ENTSO-E-nyckel i platsens inställningar."
+    },
+    "no_forecast": {
+      "message": "Platsens område har ingen prisprognos."
     }
   },
   "services": {
@@ -509,6 +512,20 @@
         "end": {
           "name": "Till",
           "description": "Dagen efter den sista dagen. Standard: i morgon."
+        }
+      }
+    },
+    "backfill_forecast": {
+      "name": "Hämta gamla prisprognoser",
+      "description": "Slå upp vad prisprognosen sade innan varje tidigare dags priser publicerades (endast FI), för att jämföra med de verkliga priserna.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Plats",
+          "description": "Platsen."
+        },
+        "days": {
+          "name": "Dagar",
+          "description": "Hur många dagar bakåt, högst 62."
         }
       }
     }

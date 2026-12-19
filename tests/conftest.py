@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from custom_components.electricity_cost.domain.forecast import ForecastVersion
 from custom_components.electricity_cost.domain.intervals import INTERVAL
 from custom_components.electricity_cost.providers.base import PricePoint
 
@@ -56,6 +57,17 @@ class FakeForecaster:
         self.calls += 1
         start = datetime(2026, 12, 14, tzinfo=UTC)
         return [PricePoint(start + timedelta(hours=n), self.price) for n in range(96)]
+
+    async def async_fetch_versions(self, since: datetime) -> list[ForecastVersion]:
+        """A run at 06 UTC every day from 10 Dec, predicting 5 + day c."""
+        self.since = since
+        first = datetime(2026, 12, 10, 6, tzinfo=UTC)
+        return [ForecastVersion(first + timedelta(days=n), str(n)) for n in range(6)]
+
+    async def async_fetch_version(self, version: ForecastVersion) -> list[PricePoint]:
+        start = version.published_at.replace(hour=0)
+        price = 0.05 + int(version.ref) / 100
+        return [PricePoint(start + timedelta(hours=n), price) for n in range(96)]
 
 
 @pytest.fixture

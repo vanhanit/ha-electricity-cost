@@ -644,3 +644,37 @@ async def test_price_forecast_continues_after_published_prices(
     quality = manager.forecast_quality()
     assert quality["hours_compared"] == 24
     assert quality["mean_abs_error"] == pytest.approx(0.02)
+
+
+async def test_backfill_forecast_from_the_model_history(
+    hass: HomeAssistant, site: MockConfigEntry, fake_forecaster: Any
+) -> None:
+    await hass.async_block_till_done()
+    result = await hass.services.async_call(
+        DOMAIN,
+        "backfill_forecast",
+        {"config_entry_id": site.entry_id, "days": 1},
+        blocking=True,
+        return_response=True,
+    )
+    # 13 Dec 12:00 UTC up to the end of the published prices, 15 Dec 22:00:
+    # three CET delivery days, each from the run before its auction.
+    assert result == {"locked": 58, "versions": 3, "missing_hours": 0}
+    await hass.async_block_till_done()
+    earlier = state(hass, "spot_price", site).attributes["forecast_earlier"]
+    assert earlier[0]["start"] == "2026-12-14T00:00:00+02:00"
+    # 22:00 UTC on 13 Dec is still 13 Dec in CET: the run of 12 Dec.
+    assert earlier[0]["value"] == pytest.approx(0.07)
+    assert earlier[0]["predicted_at"] == "2026-12-12T08:00:00+02:00"
+    assert earlier[1]["value"] == pytest.approx(0.08)
+    assert earlier[-1]["value"] == pytest.approx(0.09)
+    assert len(earlier) == 48
+    # Locked hours are kept: a second run adds nothing.
+    again = await hass.services.async_call(
+        DOMAIN,
+        "backfill_forecast",
+        {"config_entry_id": site.entry_id, "days": 1},
+        blocking=True,
+        return_response=True,
+    )
+    assert again["locked"] == 0

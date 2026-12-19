@@ -275,6 +275,7 @@ All take `config_entry_id` (the site).
 | `electricity_cost.get_summary` | Rows per `quarter`, `hour`, `day`, `week`, `month` or `year` between `start` and `end`, with every cost part, energy, average prices and device costs, plus a total. 15-minute and hourly rows: at most 62 days per call. |
 | `electricity_cost.get_prices` | Spot, buy and sell price per 15 minutes; with `forecast: true` also the predicted hours (FI). |
 | `electricity_cost.recalculate` | Prices the ledger again from `start`. Price period changes do this by themselves. |
+| `electricity_cost.backfill_forecast` | Fills in locked predictions for past hours from the forecast model's history (FI, up to 62 days). Returns hours locked, runs used and hours still missing. |
 | `electricity_cost.backfill_prices` | Fetches missing spot prices (Elering, or ENTSO-E when a token is set) and prices the history they make possible. Returns days still missing. |
 
 Example: what did each month of 2026 cost?
@@ -339,6 +340,16 @@ sensors list them from today's midnight on as `forecast_earlier` (each with
 `predicted_at`), and diagnostics show how far they were off from the
 published prices. Hours published before the integration fetched a
 prediction for them have none.
+
+The model's file is kept in git, one commit per run, so older hours can be
+filled in from that history with `electricity_cost.backfill_forecast`
+(up to 62 days back). For each hour it takes the run published just before
+the day-ahead auction for that hour closed (12:00 CET the day before the
+delivery day), which is about what the live lock would have kept. The run
+list is read from the unauthenticated GitHub API
+(`api.github.com/repos/vividfog/nordpool-predict-fi/commits`, a few
+requests) and each run's file from `raw.githubusercontent.com`. Hours that
+are already locked are left alone.
 
 ## ENTSO-E token
 

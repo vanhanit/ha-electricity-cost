@@ -433,6 +433,9 @@
     },
     "no_history_source": {
       "message": "There is no open price source for this area. Add an ENTSO-E token in the site settings."
+    },
+    "no_forecast": {
+      "message": "The site's area has no price forecast."
     }
   },
   "services": {
@@ -509,6 +512,20 @@
         "end": {
           "name": "To",
           "description": "Day after the last day. Default: tomorrow."
+        }
+      }
+    },
+    "backfill_forecast": {
+      "name": "Backfill price forecast",
+      "description": "Look up what the price prediction said before each past day's prices were published (FI only), to compare with the real prices.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Site",
+          "description": "The site."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How many days back, at most 62."
         }
       }
     }

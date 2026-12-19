@@ -20,17 +20,41 @@ from typing import Any, Final
 
 import aiohttp
 
+from ..domain.forecast import ForecastVersion
 from .base import PricePoint, ProviderError
 
 API_URL: Final = (
     "https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/"
     "main/deploy/prediction.json"
 )
+HISTORY_URL: Final = "https://api.github.com/repos/vividfog/nordpool-predict-fi/commits"
+VERSION_URL: Final = (
+    "https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/"
+    "{ref}/deploy/prediction.json"
+)
+PREDICTION_PATH: Final = "deploy/prediction.json"
+HISTORY_PAGES: Final = 10
 TIMEOUT: Final = aiohttp.ClientTimeout(total=30)
 # The model predicts consumer prices with the Finnish VAT of 25.5 %.
 PREDICTION_VAT: Final = 1.255
 SOURCE_NAME: Final = "Nordpool Predict FI"
 HOUR: Final = timedelta(hours=1)
+
+
+def parse_versions(payload: Any) -> list[ForecastVersion]:
+    """Turn a page of GitHub commits into published versions."""
+    if not isinstance(payload, list):
+        raise ProviderError("unexpected commit list")
+    try:
+        return [
+            ForecastVersion(
+                datetime.fromisoformat(item["commit"]["committer"]["date"]),
+                item["sha"],
+            )
+            for item in payload
+        ]
+    except (KeyError, TypeError, ValueError) as err:
+        raise ProviderError(f"unexpected commit entry: {err}") from err
 
 
 def parse_prediction(payload: Any) -> list[PricePoint]:
@@ -61,14 +85,46 @@ class NordpoolPredictFiProvider:
         """Use the given HTTP session."""
         self._session = session
 
-    async def async_fetch_forecast(self) -> list[PricePoint]:
-        """Return every predicted hour, past ones included."""
+    async def _get(self, url: str, params: dict[str, Any] | None = None) -> Any:
         try:
-            async with self._session.get(API_URL, timeout=TIMEOUT) as response:
+            async with self._session.get(
+                url, params=params, timeout=TIMEOUT
+            ) as response:
                 if response.status != 200:
-                    raise ProviderError(f"prediction answered {response.status}")
+                    raise ProviderError(f"{url} answered {response.status}")
                 # GitHub serves the file as text/plain.
-                payload = await response.json(content_type=None)
+                return await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise ProviderError(f"prediction request failed: {err}") from err
-        return parse_prediction(payload)
+
+    async def async_fetch_forecast(self) -> list[PricePoint]:
+        """Return every predicted hour, past ones included."""
+        return parse_prediction(await self._get(API_URL))
+
+    async def async_fetch_versions(self, since: datetime) -> list[ForecastVersion]:
+        """Return the runs of the model published since ``since``.
+
+        The prediction file is kept in git, one commit per run, so its
+        history tells what was predicted at any time.
+        """
+        versions: list[ForecastVersion] = []
+        for page in range(1, HISTORY_PAGES + 1):
+            items = parse_versions(
+                await self._get(
+                    HISTORY_URL,
+                    {
+                        "path": PREDICTION_PATH,
+                        "since": since.astimezone(UTC).isoformat(),
+                        "per_page": 100,
+                        "page": page,
+                    },
+                )
+            )
+            versions.extend(items)
+            if len(items) < 100:
+                break
+        return versions
+
+    async def async_fetch_version(self, version: ForecastVersion) -> list[PricePoint]:
+        """Return the prediction of one published run."""
+        return parse_prediction(await self._get(VERSION_URL.format(ref=version.ref)))

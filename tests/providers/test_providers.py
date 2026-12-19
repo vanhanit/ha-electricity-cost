@@ -25,6 +25,7 @@ from custom_components.electricity_cost.providers.entsoe import (
 from custom_components.electricity_cost.providers.forecast import (
     NordpoolPredictFiProvider,
     parse_prediction,
+    parse_versions,
 )
 from custom_components.electricity_cost.providers.nordpool import (
     NordPoolProvider,
@@ -312,3 +313,32 @@ async def test_prediction_provider_fetches_and_reports_errors() -> None:
     failing = FakeSession([aiohttp.ClientError("down")])
     with pytest.raises(ProviderError, match="down"):
         await NordpoolPredictFiProvider(failing).async_fetch_forecast()  # type: ignore[arg-type]
+
+
+def commit(sha: str, when: str) -> dict[str, Any]:
+    return {"sha": sha, "commit": {"committer": {"date": when}}}
+
+
+async def test_prediction_history_pages_through_commits() -> None:
+    full = [commit(f"a{n}", "2026-12-18T10:00:00Z") for n in range(100)]
+    body = load("prediction_2026-12-15.json")
+    session = FakeSession(
+        [
+            FakeResponse(200, full),
+            FakeResponse(200, [commit("b", "2026-12-17T07:00:00Z")]),
+            FakeResponse(200, body),
+        ]
+    )
+    provider = NordpoolPredictFiProvider(session)  # type: ignore[arg-type]
+    versions = await provider.async_fetch_versions(datetime(2026, 12, 1, tzinfo=UTC))
+    assert len(versions) == 101
+    assert versions[-1].ref == "b"
+    assert versions[-1].published_at == datetime(2026, 12, 17, 7, tzinfo=UTC)
+    assert session.calls[0]["path"] == "deploy/prediction.json"
+    assert session.calls[0]["since"] == "2026-12-01T00:00:00+00:00"
+    assert session.calls[1]["page"] == 2
+    assert len(await provider.async_fetch_version(versions[-1])) == 6
+    with pytest.raises(ProviderError):
+        parse_versions({"message": "rate limited"})
+    with pytest.raises(ProviderError):
+        parse_versions([{"sha": "x"}])

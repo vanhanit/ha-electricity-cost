@@ -25,11 +25,14 @@ from homeassistant.util import dt as dt_util
 from .const import FORECAST_STORAGE_KEY, SPOT_STORAGE_KEY, STORAGE_VERSION
 from .domain.forecast import (
     ForecastPrice,
+    ForecastVersion,
     LockedPrediction,
+    auction_close,
     future_forecast,
     lock_predictions,
     locked_forecast,
     overlap_error,
+    version_before,
 )
 from .domain.intervals import INTERVAL, floor_interval, local_day_bounds
 from .domain.price_stats import day_stats
@@ -278,6 +281,53 @@ class SpotPriceManager:
         if predicted != self._predicted or locked:
             self._predicted = predicted
             self._notify()
+
+    async def async_backfill_forecast(self, days: int) -> dict[str, int]:
+        """Lock predictions of past published hours from the model's history.
+
+        Each hour gets the run published last before its day-ahead auction
+        closed, which is what the live locking would have kept. Hours that
+        are locked already are left alone.
+        """
+        if self.forecaster is None:
+            return {"locked": 0, "versions": 0, "missing_hours": 0}
+        await self._async_load_locked()
+        now = dt_util.utcnow()
+        known_until = self.store.last_end(self.area)
+        if known_until is None:
+            return {"locked": 0, "versions": 0, "missing_hours": 0}
+        resolution = self.forecaster.resolution
+        first = now - min(timedelta(days=days), FORECAST_KEEP)
+        hour = first.replace(minute=0, second=0, microsecond=0)
+        versions = await self.forecaster.async_fetch_versions(hour - timedelta(days=3))
+        wanted: dict[ForecastVersion, list[datetime]] = {}
+        missing = 0
+        while hour + resolution <= known_until:
+            if hour not in self._locked:
+                version = version_before(versions, auction_close(hour))
+                if version is None:
+                    missing += 1
+                else:
+                    wanted.setdefault(version, []).append(hour)
+            hour += resolution
+        locked = 0
+        for version, hours in wanted.items():
+            predicted = {
+                p.start: p.eur_per_kwh
+                for p in await self.forecaster.async_fetch_version(version)
+            }
+            for start in hours:
+                if start in predicted:
+                    self._locked[start] = LockedPrediction(
+                        predicted[start], version.published_at
+                    )
+                    locked += 1
+                else:
+                    missing += 1
+        if locked:
+            self._locked_store.async_delay_save(self._locked_data, SAVE_DELAY)
+            self._notify()
+        return {"locked": locked, "versions": len(wanted), "missing_hours": missing}
 
     async def _async_load_locked(self) -> None:
         """Read the locked predictions once."""

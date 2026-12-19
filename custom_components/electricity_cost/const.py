@@ -72,4 +72,5 @@ STATISTICS_SOURCE: Final = DOMAIN
 SERVICE_RECALCULATE: Final = "recalculate"
 SERVICE_GET_SUMMARY: Final = "get_summary"
 SERVICE_GET_PRICES: Final = "get_prices"
+SERVICE_BACKFILL_FORECAST: Final = "backfill_forecast"
 SERVICE_BACKFILL_PRICES: Final = "backfill_prices"

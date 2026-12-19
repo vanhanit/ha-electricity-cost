@@ -23,6 +23,7 @@ import voluptuous as vol
 from .backfill import async_backfill, history_provider
 from .const import (
     DOMAIN,
+    SERVICE_BACKFILL_FORECAST,
     SERVICE_BACKFILL_PRICES,
     SERVICE_GET_PRICES,
     SERVICE_GET_SUMMARY,
@@ -54,6 +55,10 @@ SUMMARY_SCHEMA = vol.Schema(
         vol.Optional(ATTR_END): cv.date,
         vol.Optional(ATTR_PERIOD, default="day"): vol.In(PERIODS),
     }
+)
+ATTR_DAYS = "days"
+FORECAST_BACKFILL_SCHEMA = vol.Schema(
+    {**_ENTRY, vol.Optional(ATTR_DAYS, default=62): vol.All(int, vol.Range(1, 62))}
 )
 PRICES_SCHEMA = vol.Schema(
     {
@@ -313,6 +318,25 @@ async def _async_backfill(hass: HomeAssistant, call: ServiceCall) -> ServiceResp
     }
 
 
+async def _async_backfill_forecast(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    coordinator = _coordinator(hass, call)
+    if coordinator.prices.forecaster is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="no_forecast"
+        )
+    try:
+        result = await coordinator.prices.async_backfill_forecast(call.data[ATTR_DAYS])
+    except ProviderError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="provider_error",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    return dict(result)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the actions (once)."""
@@ -336,6 +360,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
             SERVICE_BACKFILL_PRICES,
             _async_backfill,
             PRICES_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (
+            SERVICE_BACKFILL_FORECAST,
+            _async_backfill_forecast,
+            FORECAST_BACKFILL_SCHEMA,
             SupportsResponse.OPTIONAL,
         ),
     ):
